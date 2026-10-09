@@ -1,0 +1,52 @@
+# ========================================================
+# .gitignore - Mooie Virtual AI
+# ========================================================
+
+# 1. Environment Variables & Rahasia API Keys (SANGAT PENTING)
+.env
+*.env
+.env.local
+.env.*.local
+
+# 2. File Cadangan & Versi Lama yang Berisi Hardcoded Keys
+backup*.py
+backup*.html
+backup.py
+versifinal.py
+versigroq.py
+
+# 3. Python Runtime, Bytecode & Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+.venv/
+
+# 4. Berkas Upload Pengguna & Memori Dinamis
+uploads/
+memory_cache.json
+catatan_waifu.txt
+dokumen_waifu.docx
+script_waifu.*
+
+# 5. Log & Debug
+*.log
+npm-debug.log*
+yarn-debug.log*
+
+# 6. Sistem Operasi & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 7. Cloudflare Tunnel Credential (jika ada)
+.cloudflared/
+cert.pem

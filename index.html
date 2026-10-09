@@ -1,0 +1,935 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>3D AI Waifu</title>
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#e91e63" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="icon" href="icon-192.png">
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: #1a1a2e;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    }
+    #loading {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      color: #fff;
+      font-size: 20px;
+      background: rgba(0,0,0,0.7);
+      padding: 15px 30px;
+      border-radius: 10px;
+    }
+    #subtitles {
+      position: absolute;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.75);
+      color: #ffffff;
+      padding: 14px 26px;
+      border-radius: 20px;
+      font-size: 15px;
+      max-width: 720px;
+      width: min(90%, 720px);
+      max-height: 45vh;
+      overflow-y: auto;
+      text-align: left;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+      z-index: 10;
+      line-height: 1.6;
+    }
+    #subtitles .sub-block {
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid rgba(255,255,255,0.15);
+    }
+    #subtitles .sub-block:last-child {
+      margin-bottom: 0;
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+    #subtitles .sub-label {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: bold;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      padding: 3px 12px;
+      border-radius: 10px;
+      margin-bottom: 10px;
+    }
+    #subtitles .sub-label.id-label {
+      background-color: rgba(233, 30, 99, 0.85);
+      color: #fff;
+    }
+    #subtitles .sub-label.en-label {
+      background-color: rgba(63, 81, 181, 0.85);
+      color: #fff;
+    }
+    /* ===== Style Markdown Seragam ID & EN (Fitur 3) ===== */
+    #subtitles .sub-text {
+      font-size: 15px;
+      line-height: 1.7;
+      word-wrap: break-word;
+      color: #f5f5f5;
+    }
+    #subtitles .sub-text p {
+      margin: 0 0 12px 0;
+    }
+    #subtitles .sub-text p:last-child {
+      margin-bottom: 0;
+    }
+    #subtitles .sub-text h1,
+    #subtitles .sub-text h2,
+    #subtitles .sub-text h3,
+    #subtitles .sub-text h4 {
+      margin: 16px 0 8px 0;
+      color: #ff8ab8;
+      font-weight: 700;
+      line-height: 1.35;
+    }
+    #subtitles .sub-text h1 { font-size: 19px; }
+    #subtitles .sub-text h2 { font-size: 18px; }
+    #subtitles .sub-text h3 { font-size: 16.5px; }
+    #subtitles .sub-text h4 { font-size: 15.5px; }
+    #subtitles .sub-text ul,
+    #subtitles .sub-text ol {
+      margin: 4px 0 12px 0;
+      padding-left: 22px;
+    }
+    #subtitles .sub-text li {
+      margin-bottom: 6px;
+      line-height: 1.6;
+    }
+    #subtitles .sub-text strong {
+      color: #ffd6e6;
+      font-weight: 700;
+    }
+    #subtitles .sub-text em {
+      color: #cfd8ff;
+    }
+    #subtitles .sub-text code {
+      background: rgba(255,255,255,0.12);
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-family: Consolas, monospace;
+      font-size: 13.5px;
+      color: #a5d6a7;
+    }
+    #subtitles .sub-text pre {
+      background: rgba(0,0,0,0.5);
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 8px;
+      padding: 10px 12px;
+      overflow-x: auto;
+      margin: 6px 0 14px 0;
+    }
+    #subtitles .sub-text pre code {
+      background: none;
+      padding: 0;
+      color: #c8e6c9;
+      font-size: 13px;
+      white-space: pre;
+    }
+    #subtitles .sub-text .md-table {
+      border-collapse: collapse;
+      margin: 6px 0 14px 0;
+      width: 100%;
+      font-size: 14px;
+    }
+    #subtitles .sub-text .md-table th,
+    #subtitles .sub-text .md-table td {
+      border: 1px solid rgba(255,255,255,0.25);
+      padding: 6px 10px;
+      text-align: left;
+    }
+    #subtitles .sub-text .md-table th {
+      background: rgba(233, 30, 99, 0.35);
+      color: #fff;
+    }
+    #subtitles .sub-text blockquote {
+      border-left: 3px solid #e91e63;
+      margin: 6px 0 14px 0;
+      padding: 4px 12px;
+      color: #ddd;
+      background: rgba(255,255,255,0.05);
+      border-radius: 0 6px 6px 0;
+    }
+    #inputContainer {
+      position: absolute;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: 90%;
+      max-width: 640px;
+      z-index: 10;
+    }
+    #inputBar {
+      display: flex;
+      gap: 10px;
+      width: 100%;
+      align-items: center;
+    }
+    .iconBtn {
+      width: 46px;
+      height: 46px;
+      flex-shrink: 0;
+      color: white;
+      border: none;
+      border-radius: 50%;
+      cursor: pointer;
+      font-size: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+      transition: background 0.2s, transform 0.1s, box-shadow 0.2s;
+    }
+    #attachBtn {
+      background-color: #3f51b5;
+    }
+    #attachBtn:hover {
+      background-color: #303f9f;
+      transform: scale(1.05);
+    }
+    #micBtn {
+      background-color: #00897b;
+      font-size: 20px;
+    }
+    #micBtn:hover {
+      background-color: #00695c;
+      transform: scale(1.05);
+    }
+    #micBtn.recording {
+      background-color: #e53935;
+      animation: micPulse 1s ease-in-out infinite;
+    }
+    @keyframes micPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(229, 57, 53, 0.6); }
+      50% { box-shadow: 0 0 0 10px rgba(229, 57, 53, 0); }
+    }
+    #filePreviewBar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(25, 25, 45, 0.9);
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: 15px;
+      font-size: 13px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+      backdrop-filter: blur(5px);
+    }
+    #filePreviewBar span {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 85%;
+    }
+    #removeFileBtn {
+      background: transparent;
+      border: none;
+      color: #ff5252;
+      font-size: 18px;
+      cursor: pointer;
+      font-weight: bold;
+      padding: 0 5px;
+      line-height: 1;
+    }
+    #removeFileBtn:hover {
+      color: #ff1744;
+    }
+    #userInput {
+      flex: 1;
+      padding: 13px 20px;
+      border-radius: 25px;
+      border: none;
+      outline: none;
+      font-size: 15px;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+    }
+    #sendBtn {
+      padding: 13px 25px;
+      background-color: #e91e63;
+      color: white;
+      border: none;
+      border-radius: 25px;
+      cursor: pointer;
+      font-weight: bold;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+      transition: background 0.2s;
+    }
+    #sendBtn:hover {
+      background-color: #c2185b;
+    }
+    #voiceStatus {
+      display: none;
+      text-align: center;
+      color: #80cbc4;
+      font-size: 13px;
+      padding: 4px;
+      text-shadow: 0 1px 3px rgba(0,0,0,0.6);
+    }
+    @media (max-width: 600px) {
+      #subtitles {
+        top: 10px;
+        padding: 10px 16px;
+        font-size: 13.5px;
+        max-height: 40vh;
+        width: 92%;
+      }
+      #inputContainer {
+        bottom: 12px;
+        width: 95%;
+      }
+      #userInput {
+        padding: 11px 15px;
+        font-size: 14px;
+      }
+      .iconBtn {
+        width: 42px;
+        height: 42px;
+        font-size: 16px;
+      }
+      #sendBtn {
+        padding: 11px 18px;
+        font-size: 14px;
+      }
+    }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+        "@pixiv/three-vrm": "https://unpkg.com/@pixiv/three-vrm@3.0.0/lib/three-vrm.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+
+  <div id="loading">Memuat Avatar VRoid...</div>
+  <div id="subtitles">Ketik pesan, lampirkan file, atau tekan tombol mikrofon untuk mengobrol~!</div>
+
+  <div id="inputContainer">
+    <div id="voiceStatus"></div>
+    <div id="filePreviewBar" style="display:none;">
+      <span id="fileNameLabel"></span>
+      <button id="removeFileBtn" title="Hapus lampiran">&times;</button>
+    </div>
+    <div id="inputBar">
+      <button id="attachBtn" class="iconBtn" title="Upload file (PDF, Word, Excel, PPT, Kode, Foto, dll)">&#128206;</button>
+      <button id="micBtn" class="iconBtn" title="Bicara ke Mooie (Voice Input)">&#127908;</button>
+      <input type="text" id="userInput" placeholder="Bicara sesuatu ke Waifu..." />
+      <button id="sendBtn">Kirim</button>
+      <input type="file" id="fileInput" style="display:none;" />
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { VRMLoaderPlugin } from '@pixiv/three-vrm';
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(30, window.innerWidth / window.innerHeight, 0.1, 20.0);
+    camera.position.set(0.0, 1.2, 2.2);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0.0, 0.9, 0.0);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+
+    const light = new THREE.DirectionalLight(0xffffff, 1.5);
+    light.position.set(1.0, 1.0, 1.0).normalize();
+    scene.add(light);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+
+    let currentVrm = null;
+    let isSpeaking = false;
+
+    // Kedipan Mata
+    let blinkTimer = 0;
+    let nextBlinkInterval = 3;
+
+    // Pose Timer (Gerakan Pose Semula)
+    let poseTimer = 0;
+    let currentPoseIndex = 0;
+    const poseChangeInterval = 5;
+
+    const POSES = [
+      { leftUpperArm: { x: 0, y: 0, z: -1.35 }, rightUpperArm: { x: 0, y: 0, z: 1.35 }, leftLowerArm: { x: 0, y: 0, z: 0 }, rightLowerArm: { x: 0, y: 0, z: 0 }, head: { x: 0, y: 0, z: 0 }, spine: { x: 0, y: 0, z: 0 } },
+      { leftUpperArm: { x: 0.05, y: 0, z: -1.3 }, rightUpperArm: { x: 0, y: 0, z: 1.35 }, leftLowerArm: { x: 0, y: 0, z: 0 }, rightLowerArm: { x: 0, y: 0, z: 0 }, head: { x: 0.05, y: 0.2, z: 0.02 }, spine: { x: 0, y: 0.05, z: 0 } },
+      { leftUpperArm: { x: 0, y: 0, z: -1.35 }, rightUpperArm: { x: 0.05, y: 0, z: 1.3 }, leftLowerArm: { x: 0, y: 0, z: 0 }, rightLowerArm: { x: 0, y: 0, z: 0 }, head: { x: -0.05, y: -0.2, z: -0.02 }, spine: { x: 0, y: -0.05, z: 0 } },
+      { leftUpperArm: { x: 0.2, y: -0.1, z: -1.25 }, rightUpperArm: { x: 0.2, y: 0.1, z: 1.25 }, leftLowerArm: { x: -0.2, y: 0, z: 0 }, rightLowerArm: { x: -0.2, y: 0, z: 0 }, head: { x: 0.05, y: 0, z: 0 }, spine: { x: 0.02, y: 0, z: 0 } }
+    ];
+
+    const loader = new GLTFLoader();
+    loader.register((parser) => new VRMLoaderPlugin(parser));
+
+    loader.load(
+      './Mooie_Avatar.vrm',
+      (gltf) => {
+        const vrm = gltf.userData.vrm;
+        scene.add(vrm.scene);
+        currentVrm = vrm;
+        applyPoseDirect(POSES[0]);
+        document.getElementById('loading').style.display = 'none';
+      },
+      (progress) => {
+        if (progress.total > 0) {
+          const percent = Math.round((progress.loaded / progress.total) * 100);
+          document.getElementById('loading').innerText = `Memuat Avatar VRoid... (${percent}%)`;
+        }
+      },
+      (err) => {
+        console.error("Gagal memuat avatar VRM:", err);
+        document.getElementById('loading').innerText = "Gagal memuat file Mooie_Avatar.vrm!";
+      }
+    );
+
+    function setExpression(expressionName) {
+      if (!currentVrm || !currentVrm.expressionManager) return;
+      const presetNames = ['happy', 'surprised', 'sad', 'angry', 'relaxed'];
+      presetNames.forEach((name) => {
+        currentVrm.expressionManager.setValue(name, 0);
+      });
+      if (expressionName && expressionName !== 'neutral') {
+        currentVrm.expressionManager.setValue(expressionName, 1.0);
+      }
+    }
+
+    function applyPoseDirect(targetPose) {
+      if (!currentVrm || !currentVrm.humanoid) return;
+      const bones = ['leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm', 'head', 'spine'];
+      bones.forEach((boneName) => {
+        const node = currentVrm.humanoid.getNormalizedBoneNode(boneName);
+        if (node && targetPose[boneName]) {
+          const t = targetPose[boneName];
+          node.rotation.set(t.x, t.y, t.z);
+        }
+      });
+    }
+
+    function applyPose(targetPose, speed = 0.05) {
+      if (!currentVrm || !currentVrm.humanoid) return;
+      const bones = ['leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm', 'head', 'spine'];
+      bones.forEach((boneName) => {
+        const node = currentVrm.humanoid.getNormalizedBoneNode(boneName);
+        if (node && targetPose[boneName]) {
+          const t = targetPose[boneName];
+          node.rotation.x = THREE.MathUtils.lerp(node.rotation.x, t.x, speed);
+          node.rotation.y = THREE.MathUtils.lerp(node.rotation.y, t.y, speed);
+          node.rotation.z = THREE.MathUtils.lerp(node.rotation.z, t.z, speed);
+        }
+      });
+    }
+
+    function updatePoseTimer(deltaTime) {
+      poseTimer += deltaTime;
+      if (poseTimer >= poseChangeInterval) {
+        poseTimer = 0;
+        let nextIndex;
+        do {
+          nextIndex = Math.floor(Math.random() * POSES.length);
+        } while (nextIndex === currentPoseIndex);
+        currentPoseIndex = nextIndex;
+      }
+      applyPose(POSES[currentPoseIndex], 0.03);
+    }
+
+    // ===== Fitur 3: Render markdown subtitle (ID & EN seragam) =====
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function renderInlineMarkdown(text) {
+      let t = text;
+      // inline code
+      t = t.replace(/`([^`]+)`/g, '<code>$1</code>');
+      // bold
+      t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      // italic
+      t = t.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+      return t;
+    }
+
+    function renderMarkdownBlock(block) {
+      const lines = block.split('\n');
+      const firstLine = lines[0].trim();
+
+      // Heading
+      const hMatch = firstLine.match(/^(#{1,6})\s+(.+)$/);
+      if (hMatch && lines.length === 1) {
+        const level = Math.min(hMatch[1].length, 4);
+        return `<h${level}>${renderInlineMarkdown(escapeHtml(hMatch[2]))}</h${level}>`;
+      }
+
+      // Blockquote
+      if (lines.every(l => l.trim().startsWith('>'))) {
+        const inner = lines.map(l => l.replace(/^\s*>\s?/, '')).join(' ');
+        return `<blockquote>${renderInlineMarkdown(escapeHtml(inner))}</blockquote>`;
+      }
+
+      // Unordered list
+      if (lines.every(l => /^\s*[-*+]\s+/.test(l))) {
+        const items = lines.map(l => `<li>${renderInlineMarkdown(escapeHtml(l.replace(/^\s*[-*+]\s+/, '')))}</li>`).join('');
+        return `<ul>${items}</ul>`;
+      }
+
+      // Ordered list
+      if (lines.every(l => /^\s*\d+[.)]\s+/.test(l))) {
+        const items = lines.map(l => `<li>${renderInlineMarkdown(escapeHtml(l.replace(/^\s*\d+[.)]\s+/, '')))}</li>`).join('');
+        return `<ol>${items}</ol>`;
+      }
+
+      // Tabel markdown sederhana (baris 0 header, baris 1 separator)
+      if (lines.length >= 2 && lines[0].includes('|') && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[1])) {
+        const parseRow = (line) => line.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map(c => c.trim());
+        const header = parseRow(lines[0]);
+        const rows = lines.slice(2).filter(l => l.includes('|')).map(parseRow);
+        let html = '<table class="md-table"><thead><tr>';
+        header.forEach(h => html += `<th>${renderInlineMarkdown(escapeHtml(h))}</th>`);
+        html += '</tr></thead><tbody>';
+        rows.forEach(r => {
+          html += '<tr>';
+          r.forEach(c => html += `<td>${renderInlineMarkdown(escapeHtml(c))}</td>`);
+          html += '</tr>';
+        });
+        html += '</tbody></table>';
+        return html;
+      }
+
+      // Paragraf biasa (gabung baris)
+      const joined = lines.join(' ').trim();
+      return `<p>${renderInlineMarkdown(escapeHtml(joined))}</p>`;
+    }
+
+    function renderMarkdown(text) {
+      if (!text) return '';
+      // Pisahkan code block dulu agar tidak di-render sebagai markdown biasa
+      const segments = String(text).split(/(```[\s\S]*?```)/g);
+      let html = '';
+      for (const seg of segments) {
+        if (seg.startsWith('```') && seg.endsWith('```')) {
+          const code = seg.replace(/^```\w*\n?/, '').replace(/```$/, '');
+          html += `<pre><code>${escapeHtml(code)}</code></pre>`;
+          continue;
+        }
+        // Split per blok paragraf (baris kosong ganda)
+        const blocks = seg.split(/\n{2,}/).filter(b => b.trim() !== '');
+        for (const block of blocks) {
+          html += renderMarkdownBlock(block);
+        }
+      }
+      return html;
+    }
+
+    function renderSubtitle(idText, enText) {
+      const subtitleElem = document.getElementById('subtitles');
+      let html = '';
+      if (idText) {
+        html += `<div class="sub-block id-block">
+          <span class="sub-label id-label">Bahasa Indonesia</span>
+          <div class="sub-text">${renderMarkdown(idText)}</div>
+        </div>`;
+      }
+      if (enText) {
+        html += `<div class="sub-block en-block">
+          <span class="sub-label en-label">English</span>
+          <div class="sub-text">${renderMarkdown(enText)}</div>
+        </div>`;
+      }
+      subtitleElem.innerHTML = html;
+      subtitleElem.scrollTop = subtitleElem.scrollHeight;
+    }
+
+    // ===== WebSocket (Otomatis Mendukung Localhost, LAN IP, & Cloudflare Tunnel HTTPS/WSS) =====
+    let socket = null;
+
+    try {
+      let wsUrl;
+      if (window.location.protocol === 'file:') {
+        wsUrl = 'ws://localhost:8000/ws';
+      } else {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        wsUrl = `${protocol}//${window.location.host}/ws`;
+      }
+      socket = new WebSocket(wsUrl);
+      socket.onopen = () => console.log('Terhubung ke WebSocket Mooie:', wsUrl);
+
+      socket.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+
+        // Jika menerima teks hasil transkripsi rekaman suara dari server Whisper
+        if (data.type === 'stt_result') {
+          const input = document.getElementById('userInput');
+          input.value = data.text;
+          const voiceStatus = document.getElementById('voiceStatus');
+          voiceStatus.style.display = 'block';
+          voiceStatus.innerText = `🎙️ Terdeteksi: "${data.text}"`;
+          renderSubtitle(`Kamu: "${data.text}"\n\nMooie sedang berpikir...`, '');
+          return;
+        }
+
+        renderSubtitle(data.text, data.english_text);
+
+        if (data.expression) {
+          setExpression(data.expression);
+        }
+
+        if (data.audio) {
+          playAudioAndAnimate("data:audio/mp3;base64," + data.audio);
+        }
+      };
+    } catch (e) {
+      console.warn("WebSocket belum terhubung:", e);
+    }
+
+    let currentAudio = null;
+
+    function playAudioAndAnimate(audioSrc) {
+      if (currentAudio) {
+        currentAudio.pause();
+        currentAudio = null;
+      }
+
+      const audio = new Audio(audioSrc);
+      currentAudio = audio;
+      isSpeaking = true;
+      audio.play().catch(err => {
+        console.warn("Audio playback error:", err);
+        isSpeaking = false;
+      });
+
+      audio.onended = () => {
+        isSpeaking = false;
+        currentAudio = null;
+        if (currentVrm && currentVrm.expressionManager) {
+          try { currentVrm.expressionManager.setValue('aa', 0); } catch (e) {}
+        }
+        setTimeout(() => setExpression('neutral'), 1000);
+      };
+    }
+
+    // ===== Penanganan File Upload =====
+    let selectedFilePayload = null;
+    const attachBtn = document.getElementById('attachBtn');
+    const fileInput = document.getElementById('fileInput');
+    const filePreviewBar = document.getElementById('filePreviewBar');
+    const fileNameLabel = document.getElementById('fileNameLabel');
+    const removeFileBtn = document.getElementById('removeFileBtn');
+
+    attachBtn.addEventListener('click', () => {
+      fileInput.click();
+    });
+
+    fileInput.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      if (file.size > 25 * 1024 * 1024) {
+        alert("Ukuran file maksimal 25 MB ya Kak!");
+        clearSelectedFile();
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        selectedFilePayload = {
+          name: file.name,
+          type: file.type || 'application/octet-stream',
+          size: file.size,
+          base64: reader.result
+        };
+        const sizeStr = file.size > 1024 * 1024
+          ? (file.size / (1024 * 1024)).toFixed(1) + ' MB'
+          : Math.max(1, Math.round(file.size / 1024)) + ' KB';
+        fileNameLabel.innerText = `${file.name} (${sizeStr})`;
+        filePreviewBar.style.display = 'flex';
+      };
+      reader.readAsDataURL(file);
+    });
+
+    function clearSelectedFile() {
+      selectedFilePayload = null;
+      fileInput.value = '';
+      filePreviewBar.style.display = 'none';
+      fileNameLabel.innerText = '';
+    }
+
+    removeFileBtn.addEventListener('click', clearSelectedFile);
+
+    // ===== Fitur 1: Toggle Mic ON / OFF (Speech-to-Text & Whisper Fallback) =====
+    const micBtn = document.getElementById('micBtn');
+    const voiceStatus = document.getElementById('voiceStatus');
+    const userInput = document.getElementById('userInput');
+    const defaultPlaceholder = userInput.placeholder;
+
+    let isMicToggleOn = false;
+    let mediaStream = null;
+    let mediaRecorder = null;
+    let audioChunks = [];
+
+    // Optional SpeechRecognition untuk live preview teks saat bicara
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let liveRecognizer = null;
+    let liveRecognizedText = '';
+
+    function resetMicBtnUI() {
+      isMicToggleOn = false;
+      micBtn.classList.remove('recording');
+      micBtn.innerHTML = '&#127908;'; // 🎙️
+      micBtn.title = 'Bicara ke Mooie (Klik untuk Toggle ON)';
+      userInput.placeholder = defaultPlaceholder;
+    }
+
+    micBtn.addEventListener('click', async () => {
+      // -------------------------------------------------------------
+      // TOGGLE OFF: Berhenti merekam suara -> Ubah ke teks -> Kirim ke AI
+      // -------------------------------------------------------------
+      if (isMicToggleOn) {
+        resetMicBtnUI();
+        voiceStatus.style.display = 'block';
+        voiceStatus.innerText = '⏳ Memproses rekaman suara menjadi teks...';
+
+        // Stop live recognizer jika sedang berjalan
+        if (liveRecognizer) {
+          try { liveRecognizer.stop(); } catch(e) {}
+        }
+
+        // Stop MediaRecorder & kumpulkan audio
+        if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+          mediaRecorder.onstop = () => {
+            // Matikan stream mic
+            if (mediaStream) {
+              mediaStream.getTracks().forEach(t => t.stop());
+              mediaStream = null;
+            }
+
+            const mime = mediaRecorder.mimeType || 'audio/webm';
+            const audioBlob = new Blob(audioChunks, { type: mime });
+            audioChunks = [];
+
+            // 1. Cek apakah live recognizer sudah menangkap teks
+            const previewText = (liveRecognizedText || userInput.value).trim();
+            if (previewText && previewText.length >= 2) {
+              userInput.value = previewText;
+              voiceStatus.innerText = `✅ Suara terdeteksi: "${previewText}"`;
+              sendMessage();
+              setTimeout(() => { voiceStatus.style.display = 'none'; }, 2000);
+              return;
+            }
+
+            // 2. Jika live recognizer kosong (misal Web Speech API timeout / tidak ada suara lokal),
+            // kirim rekaman audio ke backend untuk ditranskripsi via Groq Whisper!
+            if (audioBlob.size > 800) {
+              voiceStatus.innerText = '⏳ Mentranskripsi rekaman suara ke teks...';
+              const reader = new FileReader();
+              reader.onloadend = () => {
+                const base64Audio = reader.result;
+                if (socket && socket.readyState === WebSocket.OPEN) {
+                  renderSubtitle('Mooie sedang mendengarkan & mentranskripsi rekaman suaramu...', '');
+                  socket.send(JSON.stringify({
+                    voice_audio: {
+                      base64: base64Audio,
+                      mime: mime
+                    }
+                  }));
+                }
+              };
+              reader.readAsDataURL(audioBlob);
+            } else {
+              voiceStatus.innerText = '⚠️ Rekaman terlalu singkat. Silakan coba bicara lagi ya~';
+              setTimeout(() => { voiceStatus.style.display = 'none'; }, 2500);
+            }
+          };
+
+          try { mediaRecorder.stop(); } catch (e) { console.warn(e); }
+        }
+        return;
+      }
+
+      // -------------------------------------------------------------
+      // TOGGLE ON: Mulai merekam suara pengguna
+      // -------------------------------------------------------------
+      if (window.location.protocol === 'file:') {
+        voiceStatus.style.display = 'block';
+        voiceStatus.innerHTML = '⚠️ Browser memblokir mic di file lokal!<br/>Silakan buka via <b>http://localhost:8000</b> di browser ya~';
+        setTimeout(() => { voiceStatus.style.display = 'none'; }, 6000);
+      }
+
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err) {
+        console.warn('Izin mic gagal:', err);
+        voiceStatus.style.display = 'block';
+        voiceStatus.innerText = '❌ Akses mikrofon diblokir! Izinkan di pengaturan browser (ikon gembok di URL bar).';
+        setTimeout(() => { voiceStatus.style.display = 'none'; }, 4000);
+        return;
+      }
+
+      // Siapkan MediaRecorder
+      audioChunks = [];
+      let mimeType = 'audio/webm';
+      if (window.MediaRecorder) {
+        if (!MediaRecorder.isTypeSupported('audio/webm')) {
+          if (MediaRecorder.isTypeSupported('audio/mp4')) mimeType = 'audio/mp4';
+          else if (MediaRecorder.isTypeSupported('audio/ogg')) mimeType = 'audio/ogg';
+          else mimeType = '';
+        }
+      }
+      try {
+        mediaRecorder = mimeType ? new MediaRecorder(mediaStream, { mimeType }) : new MediaRecorder(mediaStream);
+        mediaRecorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) audioChunks.push(e.data);
+        };
+        mediaRecorder.start(250);
+      } catch (e) {
+        console.error("Gagal memulai MediaRecorder:", e);
+      }
+
+      // Update UI ke mode Merekam (Toggle ON)
+      isMicToggleOn = true;
+      micBtn.classList.add('recording');
+      micBtn.innerHTML = '&#9209;'; // ⏹️ Stop icon
+      micBtn.title = 'Klik untuk selesai merekam & kirim (Toggle OFF)';
+      userInput.placeholder = '🔴 Sedang merekam... Bicara sekarang. Klik ⏹️ untuk kirim.';
+      userInput.value = '';
+      voiceStatus.style.display = 'block';
+      voiceStatus.innerHTML = '<span style="color:#ef5350;font-weight:bold;">● MEREKAM AKTIF</span> — Silakan bicara santai. Klik tombol merah ⏹️ jika sudah selesai.';
+
+      // Jalankan live recognizer jika tersedia
+      liveRecognizedText = '';
+      if (SpeechRecognition) {
+        try {
+          liveRecognizer = new SpeechRecognition();
+          liveRecognizer.lang = 'id-ID';
+          liveRecognizer.continuous = true;
+          liveRecognizer.interimResults = true;
+          liveRecognizer.onresult = (event) => {
+            let interim = '';
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+              const item = event.results[i];
+              if (item.isFinal) liveRecognizedText += item[0].transcript + ' ';
+              else interim += item[0].transcript;
+            }
+            const live = (liveRecognizedText + interim).trim();
+            if (live) userInput.value = live;
+          };
+          liveRecognizer.onerror = () => {}; // fallback otomatis ke Groq Whisper backend
+          liveRecognizer.start();
+        } catch(e) {}
+      }
+    });
+
+    // ===== Kirim Pesan =====
+    function sendMessage() {
+      const input = document.getElementById('userInput');
+      const textVal = input.value.trim();
+
+      if ((textVal !== '' || selectedFilePayload) && socket && socket.readyState === WebSocket.OPEN) {
+        const payload = {
+          text: textVal
+        };
+
+        if (selectedFilePayload) {
+          payload.file = selectedFilePayload;
+          renderSubtitle(`Mooie sedang membaca & memahami ${selectedFilePayload.name}... Tunggu sebentar ya~`, '');
+        } else if (textVal !== '') {
+          renderSubtitle('Mooie sedang berpikir...', '');
+        }
+
+        socket.send(JSON.stringify(payload));
+        input.value = '';
+        clearSelectedFile();
+      }
+    }
+
+    document.getElementById('sendBtn').addEventListener('click', sendMessage);
+    document.getElementById('userInput').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') sendMessage();
+    });
+
+    // ===== Kedipan Mata =====
+    function updateBlink(deltaTime) {
+      if (!currentVrm || !currentVrm.expressionManager) return;
+      blinkTimer += deltaTime;
+
+      if (blinkTimer >= nextBlinkInterval) {
+        const blinkProgress = (blinkTimer - nextBlinkInterval) / 0.15;
+        if (blinkProgress <= 1.0) {
+          try { currentVrm.expressionManager.setValue('blink', Math.sin(blinkProgress * Math.PI)); } catch (e) {}
+        } else {
+          try { currentVrm.expressionManager.setValue('blink', 0); } catch (e) {}
+          blinkTimer = 0;
+          nextBlinkInterval = 2 + Math.random() * 4;
+        }
+      }
+    }
+
+    // ===== Loop Animasi Utama =====
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const deltaTime = clock.getDelta();
+      const time = clock.getElapsedTime();
+
+      controls.update();
+
+      if (currentVrm) {
+        updatePoseTimer(deltaTime);
+
+        if (isSpeaking && currentVrm.expressionManager) {
+          currentVrm.expressionManager.setValue('aa', Math.abs(Math.sin(time * 12)));
+        }
+
+        updateBlink(deltaTime);
+        currentVrm.update(deltaTime);
+      }
+
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Registrasi PWA Service Worker
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch((e) => console.log('PWA SW error:', e));
+      });
+    }
+  </script>
+</body>
+</html>

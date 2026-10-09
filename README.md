@@ -66,19 +66,7 @@ cp .env.example .env
 ```
 Buka file `.env` dan masukkan API Key Anda:
 ```env
-# 9router
-NINEROUTER_BASE_URL=http://localhost:20128/v1
-NINEROUTER_API_KEY=your_9router_api_key
-LLM_MODEL=Vibe-Combos
 
-# Groq (Whisper STT)
-GROQ_API_KEY=your_groq_api_key
-
-# Fish Audio (TTS)
-FISH_API_KEY=your_fish_audio_api_key
-FISH_MODEL_ID=01be73ffedae44e39bd339f59e208dd3
-FISH_TTS_ENGINE=s2.1-pro-free
-```
 
 ### 4. Jalankan Aplikasi
 ```bash

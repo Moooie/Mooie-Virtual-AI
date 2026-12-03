@@ -5,6 +5,8 @@
 # 1. Environment Variables & Rahasia API Keys (SANGAT PENTING)
 .env
 *.env
+.env.*
+!.env.example
 .env.local
 .env.*.local
 
@@ -25,18 +27,27 @@ env/
 venv/
 ENV/
 .venv/
+.pip_cache/
+.cache/
+node_modules/
+dist/
+build/
 
 # 4. Berkas Upload Pengguna & Memori Dinamis
 uploads/
 memory_cache.json
+memory_cache_archive.jsonl
+data/piano_songs.json
 catatan_waifu.txt
 dokumen_waifu.docx
 script_waifu.*
 
-# 5. Log & Debug
+# 5. Log & Debug & Temp Audio
 *.log
 npm-debug.log*
 yarn-debug.log*
+temp_*.mp3
+*.wav
 
 # 6. Sistem Operasi & Editor
 .DS_Store
@@ -50,3 +61,42 @@ desktop.ini
 # 7. Cloudflare Tunnel Credential (jika ada)
 .cloudflared/
 cert.pem
+
+# 8. Database & Storage Directory (Hybrid Storage)
+database/
+storage/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# 9. Browser Automation & Backup Local Folders (Drive D Sandboxing)
+.playwright_browsers/
+.browser_profile/
+.browser_profile_*/
+.browser_cache/
+berisi backup file/
+
+# 10. Coding Agent Workspace & Drive D Package Caches
+workspace/projects/*
+!workspace/projects/.gitkeep
+.npm_cache/
+
+# 11. Raw Machine Learning Datasets
+dataset/
+.cargo_cache/
+.rustup_cache/
+.nuget_cache/
+.composer_cache/
+
+# 12. Tauri v2 Desktop Pet Build Artifacts
+desktop_pet/src-tauri/target/
+desktop_pet/src-tauri/ui_dist/
+desktop_pet/src-tauri/gen/schemas/
+
+# 13. Model Avatar 3D Pribadi & Eksperimen Lokal (tidak diunggah ke GitHub)
+*.vrm
+desktop_pet_unity/
+test.html
+data/*.db
+data/*.sqlite*

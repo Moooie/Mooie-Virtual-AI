@@ -1,0 +1,13 @@
+{
+  "name": "mooie-virtual-ai",
+  "version": "1.9.0",
+  "description": "Mooie 3D Virtual AI - Tauri v2 Desktop Mascot, Web Companion, Game Watcher & Discord Bot",
+  "scripts": {
+    "start": "python desktop_pet/desktop_pet.py",
+    "mascot": "python desktop_pet/desktop_pet.py",
+    "mascot:electron": "electron desktop_pet",
+    "install:mascot": "npm --prefix desktop_pet install"
+  },
+  "author": "Mooie AI",
+  "license": "MIT"
+}

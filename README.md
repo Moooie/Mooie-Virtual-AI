@@ -1,87 +1,99 @@
-# Mooie - 3D Virtual AI Anime Assistant
+# Mooie - 3D Virtual AI Anime Companion
 
-Mooie adalah asisten virtual anime 3D berbasis web interaktif dengan avatar VRM (VRoid), suara Text-to-Speech (Fish Audio), transkripsi Speech-to-Text cerdas (Groq Whisper), integrasi model AI Vibe-Combos (9router), serta kemampuan membaca berbagai format berkas (PDF, Word, Excel, PPTX, Kode, Foto).
-
-Dapat diakses melalui browser PC, perangkat mobile (PWA), maupun dari jaringan internet luar rumah via Cloudflare Tunnel.
+Mooie adalah asisten virtual anime 3D multi-platform dengan avatar **VRM 1.0** (Three.js + `@pixiv/three-vrm`), suara **Text-to-Speech (Fish Audio)**, transkripsi **Speech-to-Text (Groq Whisper)**, model **LLM/VLM multi-modal (9router)**, **Desktop Pet native Tauri v2 (60/30/12 FPS)**, **Dual-Monitor Game Watcher & Hands-Free Voice Chat**, **Discord Bot (Text + Voice Channel)**, serta memori jangka panjang berbasis **SQLite FTS5 + Hybrid Search offline**.
 
 ---
 
 ## Fitur Utama
 
-- **3D VRM Interactive Avatar**: Render Three.js dengan avatar VRoid 3D, animasi ekspresi wajah, kedipan mata, dan sinkronisasi bibir (*lip-sync*).
-- **Multi-Modal AI Chat**: Didukung model Vibe-Combos melalui 9router, percakapan santai alami dan kemampuan penalaran cerdas.
-- **Voice Input (STT)**: Perekaman suara dengan toggle ON/OFF menggunakan model Groq Whisper (`whisper-large-v3-turbo`).
-- **Voice Response (TTS)**: Suara karakter lembut dan ceria menggunakan Fish Audio API (`s2.1-pro-free`).
-- **File Analyzer & Summarizer**:
-  - Dokumen: PDF (`pypdf`), Word DOCX (`python-docx`), Excel (`openpyxl`), PPTX (`python-pptx`), Teks/Kode.
-  - Gambar: Pengenalan visual multi-modal (*Vision*).
-- **Otomatisasi Sistem**: Membuat dokumen Word/Notepad otomatis, pencarian web, kalkulator, dan VS Code.
-- **Dukungan Mobile & PWA**: Terpasang sebagai aplikasi *fullscreen* mandiri di Android tanpa browser address bar.
-- **Cloudflare Tunnel Ready**: Server terpadu satu port (Port 8000) yang mendukung HTTPS dan Secure WebSocket (`wss://`).
+- **Desktop Pet Transparan (Tauri v2 + Fallback Electron)**: Jendela transparan *always-on-top*, *per-pixel click-through*, 3-point adaptive lighting, animasi prosedural 19 emosi + *roaming* lintas monitor, **Adaptive FPS (60 FPS aktif / 30 FPS idle / 12 FPS mode tidur dinamis)**, dan kasur 3D saat tidur (`Ctrl+Alt+S`).
+- **Web Companion & PWA (`index.html` + `web/`)**: Streaming LLM-to-TTS FIFO, Markdown renderer, pengganti pakaian avatar, latar dinamis, Companion Drawer, dan proteksi middleware file sensitif untuk Cloudflare Tunnel.
+- **Game Watcher & Hands-Free Voice Chat (`game_watcher/`)**: Pemantau layar dual-monitor, deteksi layar statis, VAD pita suara + filter derau kipas + anti-halusinasi Whisper, YouTube Live Chat co-host terisolasi, dan agen otonom VLA.
+- **Discord Bot (`discord_bot.py`)**: Balasan teks + voice note MP3 di text channel, pembaca lampiran (PDF, DOCX, XLSX, PPTX, kode, gambar), serta obrolan real-time di Voice Channel (`!join` / `/join`).
+- **Memori & Hybrid Retrieval (`modules/db.py`, `memory.py`, `hybrid_search.py`)**: Retensi otomatis 7 hari dengan *Pre-Retention Distiller* ke fakta permanen (`long_term_facts`), mikro-ekstraktor asinkron, dan pencarian hybrid FTS5 + TF-IDF offline.
+- **Sistem Skill Modular (`skills/`)**: Automated Weekly Backup (enkripsi `.env` DPAPI), Browser Automation (Playwright + privacy guard + killswitch `Ctrl+Alt+X`), Coding Agent sandbox, dan Piano Virtual.
 
 ---
 
 ## Struktur Proyek
 
 ```text
-├── index.html          # Frontend Web (Three.js 3D VRM & UI Chat)
-├── server.py           # Server WebSocket & HTTP terpadu (Port 8000)
-├── modules/
-│   ├── config.py       # Konfigurasi & auto-loader environment
-│   ├── llm.py          # Integrasi 9router Vibe-Combos
-│   ├── tts.py          # Fish Audio TTS & translasi chunking
-│   ├── stt.py          # Groq Whisper Speech-to-Text
-│   ├── cleaner.py      # Pembersih teks TTS (filter tanda baca & emoji)
-│   ├── files.py        # Ekstraksi berkas (PDF, Word, Excel, PPTX, Kode)
-│   ├── memory.py       # Memori cache persisten berkas
-│   ├── automation.py   # Otomatisasi desktop & sistem
-│   └── expressions.py  # Deteksi emosi avatar
-├── manifest.json       # Konfigurasi PWA Mobile
-├── sw.js               # Service Worker PWA
-├── Mooie_Avatar.vrm    # Model 3D Avatar VRoid
-├── requirements.txt    # Daftar dependensi Python
-├── .env.example        # Template konfigurasi API Key
-└── .gitignore          # Pengaman API Key & file sensitif
+├── index.html                  # Markup utama Web 3D Companion (PWA)
+├── web/                        # Frontend Web modular (styles.css, app.js, motion_controllers.js)
+├── server.py                   # Server HTTP + WebSocket terpadu (Port 8000) + static security guard
+├── discord_bot.py              # Bot Discord (Text Channel + Voice Channel)
+├── onboarding.py               # Wizard validasi konfigurasi & kalibrasi mikrofon
+├── desktop_pet/                # Desktop Pet Tauri v2 (utama) + Electron (fallback)
+│   ├── src-tauri/              # Aplikasi native Rust + WebView2 DirectComposition
+│   ├── js/                     # Modul ES (motion_controllers.js, sleep_system.js, lighting.js)
+│   ├── renderer.js             # Orkestrator renderer 3D & loop 60/30/12 FPS
+│   ├── desktop_pet.py          # Launcher otomatis Tauri v2 -> fallback Electron
+│   ├── sync_tauri_ui.py        # Sinkronisasi aset UI ke src-tauri/ui_dist
+│   └── build_tauri.bat         # Skrip build release binary Tauri v2
+├── game_watcher/               # Dual-monitor watcher, hands-free VAD & local shortcut API (:8001)
+│   ├── game_watcher.py         # Mesin utama watcher & voice chat
+│   ├── voice_vad.py            # DSP audio, VAD pita suara & filter anti-halusinasi STT
+│   └── local_api.py            # HTTP micro-server kontrol shortcut Desktop Pet
+├── modules/                    # Core backend (config, db, memory, hybrid_search, llm, tts, stt, cleaner, automation, game_controller/)
+├── skills/                     # Plugin skill (backup, browser, coding, piano)
+├── tests/                      # Seluruh suite unit test Python & paritas motion JS
+├── start_all.bat               # Launcher terpadu (Server + Tauri Pet + Game Watcher + Discord Bot)
+├── start_pet_tauri.bat         # Shortcut 1-klik Desktop Pet Tauri v2 saja
+├── run_tests.bat               # Menjalankan seluruh test Python + JS
+├── .env.example                # Template variabel lingkungan (tanpa API key asli)
+└── .gitignore                  # Pemblokir .env, database, cache, dan file .vrm pribadi
 ```
 
 ---
 
 ## Panduan Instalasi & Menjalankan
 
-### 1. Kloning Repositori
+### 1. Kloning Repositori & Pasang Dependensi
 ```bash
-git clone https://github.com/<username>/<repository-name>.git
-cd <repository-name>
-```
-
-### 2. Pasang Dependensi Python
-```bash
+git clone https://github.com/Moooie/Virtual-AI.git
+cd Virtual-AI
+python -m venv .venv
+.venv\Scripts\activate
 pip install -r requirements.txt
+npm --prefix desktop_pet install
 ```
 
-### 3. Konfigurasi API Key
-Salin file `.env.example` menjadi `.env`:
+### 2. Siapkan Model Avatar 3D (`.vrm`)
+File `.vrm` pribadi tidak disertakan di repositori GitHub (`*.vrm` diabaikan di `.gitignore`).
+Letakkan file avatar VRM 1.0 Anda di **root folder proyek** dengan nama:
+- `Mooie_Avatar.vrm` *(avatar utama — wajib)*
+- `Mooie_Hangout_Avatar.vrm` *(avatar santai/kedua — opsional untuk fitur ganti baju)*
+
+Satu salinan di root otomatis dibaca bersama oleh Web (`index.html`), Tauri v2 (`mooieasset://`), dan Electron fallback.
+
+### 3. Konfigurasi `.env`
+Salin `.env.example` menjadi `.env`, lalu isi API key Anda sendiri (file `.env` tidak pernah ikut terunggah ke GitHub):
 ```bash
-cp .env.example .env
+copy .env.example .env
 ```
-Buka file `.env` dan masukkan API Key Anda:
-```env
-
-
-### 4. Jalankan Aplikasi
+Jalankan pengecekan awal:
 ```bash
-python server.py
+python onboarding.py --check
 ```
-Buka browser di:
-- **PC**: `http://localhost:8000`
-- **HP (WiFi yang sama)**: `http://<IP-PC-ANDA>:8000`
+
+### 4. Build Desktop Pet Tauri v2 (Windows)
+```bat
+desktop_pet\build_tauri.bat
+```
+Binary hasil kompilasi tersimpan di `desktop_pet/src-tauri/target/release/mooie-desktop-pet.exe`.
+
+### 5. Jalankan Aplikasi
+- **Semua komponen sekaligus (Windows)**: klik `start_all.bat`
+- **Web Server saja**: `python server.py` → buka `http://localhost:8000`
+- **Desktop Pet Tauri v2 saja**: klik `start_pet_tauri.bat` *(fallback Electron: `python desktop_pet\desktop_pet.py --electron`)*
+- **Discord Bot saja**: `python discord_bot.py`
+- **Jalankan seluruh tes**: `run_tests.bat`
 
 ---
 
-## Menghubungkan ke Internet (Cloudflare Tunnel)
+## Akses Jarak Jauh (Cloudflare Tunnel)
 
-Agar dapat diakses dari HP di luar rumah:
 ```bash
 cloudflared tunnel --url http://localhost:8000
 ```
-Buka URL `https://xxxx.trycloudflare.com` yang dihasilkan di browser HP Anda.
+`server.py` menyertakan middleware keamanan statis yang otomatis memblokir akses HTTP ke `.env`, `database/`, `storage/`, `modules/`, `skills/`, dan file `.py`/`.db` dengan respons `403 Forbidden`.

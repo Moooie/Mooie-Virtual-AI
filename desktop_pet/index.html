@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Mooie Desktop Mascot</title>
+  <link rel="stylesheet" href="styles.css" />
+
+  <!-- Import Map: Gunakan modul lokal node_modules dengan fallback CDN -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./node_modules/three/build/three.module.js",
+        "three/addons/": "./node_modules/three/examples/jsm/",
+        "@pixiv/three-vrm": "./node_modules/@pixiv/three-vrm/lib/three-vrm.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+
+  <!-- Indikator Status & Teks Loading -->
+  <div id="loading-text">Memuat Mooie 3D...</div>
+  <div id="ground-shadow"></div>
+  <div id="canvas-container"></div>
+
+  <!-- Area Drag Native: Klik kiri & tahan untuk memindahkan Mooie ke mana saja -->
+  <div id="drag-overlay" title="Klik dan geser untuk memindahkan Mooie"></div>
+
+  <!-- Toolbar Melayang (Muncul Otomatis saat Mouse Hover) -->
+  <div id="toolbar">
+    <button class="tool-btn" id="btn-zoom-out" title="Perkecil Avatar (Scroll Down)">−</button>
+    <button class="tool-btn" id="btn-zoom-in" title="Perbesar Avatar (Scroll Up)">+</button>
+    <button class="tool-btn preset-btn" id="btn-size-s" title="Ukuran Kecil Full-Body (220x380)">S</button>
+    <button class="tool-btn preset-btn" id="btn-size-m" title="Ukuran Sedang (300x500)">M</button>
+    <button class="tool-btn preset-btn" id="btn-size-l" title="Ukuran Besar (400x660)">L</button>
+    <button class="tool-btn preset-btn" id="btn-switch-avatar" title="Ganti Baju Mooie (Utama / Santai)">👗</button>
+    <button class="tool-btn preset-btn" id="btn-toggle-clickthrough" title="Mode Tembus Pandang (Ctrl+Alt+T)">🖱️</button>
+    <button class="tool-btn preset-btn" id="btn-toggle-roaming" title="Jalan-jalan di Desktop / Diam (Ctrl+Alt+W)">🚶</button>
+    <button class="tool-btn preset-btn" id="btn-mic" title="Mikrofon: klik untuk mute / unmute">🎤</button>
+    <button class="tool-btn" id="btn-close" title="Tutup Avatar">✕</button>
+  </div>
+
+  <!-- Handle Pojok untuk Tarik Ukuran Bebas -->
+  <div id="resize-grip" title="Tarik sudut untuk ubah ukuran bebas">◢</div>
+
+  <!-- Balon Suara Percakapan & Status Koneksi -->
+  <div id="speech-bubble">Halo! Mooie siap nemenin kamu di layar monitor ya~ 🌸</div>
+  <div id="thought-bubble">💭 ...</div>
+  <div id="status-dot" title="Status WebSocket"></div>
+  <div id="privacy-dot" title="Status mikrofon: hijau = mendengar, merah = mute">●</div>
+
+  <!-- Bridge Tauri v2 (no-op otomatis saat berjalan di Electron) -->
+  <script src="tauri_bridge.js"></script>
+  <!-- Skrip Renderer Three.js & VRM -->
+  <script type="module" src="renderer.js"></script>
+</body>
+</html>

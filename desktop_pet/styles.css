@@ -1,0 +1,365 @@
+/**
+ * Mooie Desktop Mascot - Stylesheet (100% Transparan & Responsif)
+ */
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  /* Latar belakang transparan penuh tanpa warna padat */
+  background: transparent !important;
+  background-color: transparent !important;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+}
+
+/* Kanvas WebGL 3D Three.js */
+#canvas-container {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  background: transparent !important;
+  background-color: transparent !important;
+  pointer-events: none;
+}
+
+/* Sedikit angkat kecerahan & kontras shading MToon (ambang tetap halus) */
+#canvas-container canvas {
+  filter: brightness(0.98) contrast(1.05);
+}
+
+/* Bayangan kontak tipis di bawah kaki agar avatar terasa berpijak */
+#ground-shadow {
+  position: absolute;
+  left: 50%;
+  bottom: 4.5%;
+  width: 38%;
+  height: 3.2%;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.34), rgba(0, 0, 0, 0) 72%);
+  z-index: 0;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+}
+
+/* Saat berbaring, blob shadow di lantai tidak relevan. */
+body.sleeping #ground-shadow {
+  opacity: 0;
+}
+
+/* Overlay drag: Klik & tahan di avatar untuk memindahkan jendela */
+#drag-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  cursor: grab;
+  pointer-events: auto;
+}
+
+#drag-overlay:active {
+  cursor: grabbing;
+}
+
+/* Toolbar Kontrol Mini (Muncul otomatis saat mouse diarahkan ke avatar / hover) */
+#toolbar {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(20, 20, 35, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  padding: 3px 8px;
+  border-radius: 20px;
+  backdrop-filter: blur(10px);
+  z-index: 30;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+body:hover #toolbar,
+#toolbar:hover,
+#toolbar.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.tool-btn {
+  background: transparent;
+  border: none;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: bold;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+  -webkit-app-region: no-drag;
+}
+
+.tool-btn:hover {
+  background: #e91e63;
+  transform: scale(1.1);
+}
+
+.preset-btn {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  width: auto;
+  height: 22px;
+}
+
+/* Handle Sudut Kanan-Bawah untuk Tarik Ukuran Bebas */
+#resize-grip {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  color: rgba(255, 255, 255, 0.35);
+  font-size: 14px;
+  line-height: 18px;
+  text-align: right;
+  cursor: se-resize;
+  z-index: 25;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+}
+
+/* Muncul hanya saat kursor benar-benar di sudut grip, bukan tiap kali mouse
+   menyentuh jendela pet (dulu terlihat seperti gumpalan abu di pojok). */
+#resize-grip:hover {
+  opacity: 1;
+}
+
+/* Balon Percakapan / Speech Bubble (Quick-Glance & Anti-Cover) */
+#speech-bubble {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(16, 20, 32, 0.92);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  padding: 5px 11px;
+  border-radius: 11px;
+  font-size: 11.5px;
+  line-height: 1.32;
+  max-width: 94%;
+  text-align: center;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  z-index: 15;
+  display: none;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+  word-wrap: break-word;
+  transition: opacity 0.3s ease;
+}
+
+#speech-bubble::after {
+  content: '';
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-width: 5px 5px 0;
+  border-style: solid;
+  border-color: rgba(16, 20, 32, 0.92) transparent;
+  display: block;
+  width: 0;
+}
+
+/* Balon Pikiran / Monolog Batin Bawah Sadar (Thought Bubble 💭) */
+#thought-bubble {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(34, 24, 52, 0.92);
+  color: #f3e8ff;
+  border: 1px dashed rgba(216, 180, 254, 0.45);
+  padding: 5px 11px;
+  border-radius: 13px;
+  font-size: 11px;
+  font-style: italic;
+  line-height: 1.32;
+  max-width: 94%;
+  text-align: center;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 16px rgba(168, 85, 247, 0.25), 0 2px 8px rgba(0, 0, 0, 0.45);
+  z-index: 16;
+  display: none;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+  word-wrap: break-word;
+  transition: opacity 0.35s ease;
+}
+
+#thought-bubble::after {
+  content: '';
+  position: absolute;
+  bottom: -5px;
+  left: 45%;
+  width: 5px;
+  height: 5px;
+  background: rgba(34, 24, 52, 0.92);
+  border: 1px dashed rgba(216, 180, 254, 0.45);
+  border-radius: 50%;
+  display: block;
+}
+
+#thought-bubble::before {
+  content: '';
+  position: absolute;
+  bottom: -9px;
+  left: 41%;
+  width: 3.5px;
+  height: 3.5px;
+  background: rgba(34, 24, 52, 0.92);
+  border-radius: 50%;
+  display: block;
+}
+
+/* Indikator Status Koneksi WebSocket */
+#status-dot {
+  position: absolute;
+  bottom: 6px;
+  left: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4caf50;
+  box-shadow: 0 0 6px #4caf50;
+  z-index: 15;
+  opacity: 0.8;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}
+
+#status-dot.disconnected {
+  background: #f44336;
+  box-shadow: 0 0 6px #f44336;
+}
+
+/* Indikator privasi mikrofon:
+   hijau = mic siap mendengar, hijau berdenyut = sedang menangkap suara,
+   merah = mute manual, abu = Game Watcher tidak terjangkau. */
+#privacy-dot {
+  position: absolute;
+  bottom: 6px;
+  left: 22px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4caf50;
+  box-shadow: 0 0 8px #4caf50;
+  z-index: 15;
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+#privacy-dot.listening {
+  background: #66ff8a;
+  box-shadow: 0 0 10px #66ff8a;
+  animation: privacy-pulse 0.9s ease-in-out infinite;
+}
+
+@keyframes privacy-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50%      { transform: scale(1.6); opacity: 1; }
+}
+
+#privacy-dot.muted {
+  background: #f44336;
+  box-shadow: 0 0 8px #f44336;
+  animation: none;
+}
+
+/* Mooie sedang berpikir / menyiapkan suara: mic sengaja ditahan, bukan mati. */
+#privacy-dot.processing {
+  background: #ffc107;
+  box-shadow: 0 0 9px #ffc107;
+  animation: privacy-pulse 1.4s ease-in-out infinite;
+}
+
+#privacy-dot.offline {
+  background: #9e9e9e;
+  box-shadow: 0 0 6px #9e9e9e;
+  animation: none;
+  opacity: 0.7;
+}
+
+/* Mooie sedang tidur: mic mati karena jadwal, bukan karena mute manual. */
+#privacy-dot.sleeping {
+  background: #7986cb;
+  box-shadow: 0 0 8px #7986cb;
+  animation: none;
+  opacity: 0.8;
+}
+
+/* Partikel "Zzz" yang keluar dari mulut Mooie saat tidur. */
+#zzz-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 18;
+}
+
+.zzz-particle {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  font-size: 14px;
+  font-weight: 700;
+  color: #cfd8ff;
+  text-shadow: 0 0 6px rgba(79, 96, 178, 0.9);
+  animation: zzz-float 2.6s ease-out forwards;
+}
+
+@keyframes zzz-float {
+  0%   { opacity: 0; transform: translate(-50%, -50%) scale(0.7); }
+  20%  { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + 18px), calc(-50% - 46px)) scale(1.35); }
+}
+
+/* Teks Pemuatan Awal */
+#loading-text {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: #ffffff;
+  font-size: 13px;
+  background: rgba(0, 0, 0, 0.7);
+  padding: 6px 14px;
+  border-radius: 10px;
+  z-index: 30;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}

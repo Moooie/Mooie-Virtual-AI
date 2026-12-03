@@ -1,0 +1,17 @@
+{
+  "goal": "Teleport ke Mondstadt lalu pastikan karakter sudah di sana",
+  "steps": [
+    {
+      "note": "Buka peta dan pilih titik teleport.",
+      "reply": "Membuka peta dan memilih titik teleport. [action: click_xy(x=1180, y=120, button='left', duration=0.05)]"
+    },
+    {
+      "note": "Tunggu animasi teleport selesai.",
+      "reply": "Menunggu animasi teleport. [action: wait(duration=0.05)]"
+    },
+    {
+      "note": "Klaim selesai setelah lokasi terlihat.",
+      "reply": "Karakter sudah berada di Mondstadt. [evidence: teks lokasi Mondstadt terlihat pada layar] [goal_reached: Karakter sudah berpindah ke Mondstadt]"
+    }
+  ]
+}

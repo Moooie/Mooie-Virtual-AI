@@ -1,0 +1,67 @@
+{
+  "name": "mooie-desktop-mascot",
+  "version": "1.7.0",
+  "description": "Mooie 3D VRM Desktop Mascot with True Transparent Window in Electron",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron .",
+    "build": "electron-builder --win nsis",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "build": {
+    "appId": "ai.mooie.desktop",
+    "productName": "Mooie",
+    "artifactName": "Mooie-Setup-${version}.${ext}",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer.js",
+      "js/**",
+      "index.html",
+      "styles.css",
+      "tray.png",
+      "node_modules/three/build/**",
+      "node_modules/three/examples/jsm/**",
+      "node_modules/@pixiv/three-vrm/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "tray.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    }
+  },
+  "keywords": [
+    "desktop-pet",
+    "mascot",
+    "vrm",
+    "threejs",
+    "electron",
+    "transparent"
+  ],
+  "author": "Mooie AI",
+  "license": "MIT",
+  "dependencies": {
+    "@pixiv/three-vrm": "^3.0.0",
+    "three": "^0.160.0"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1"
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
+  }
+}

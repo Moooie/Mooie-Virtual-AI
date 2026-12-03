@@ -1,9 +1,6 @@
 """Pengolahan file upload: simpan, deteksi jenis, ekstraksi konten."""
 import io
 import os
-import re
-import secrets
-import time
 
 from docx import Document
 from pypdf import PdfReader
@@ -11,30 +8,38 @@ import openpyxl
 from pptx import Presentation
 
 from modules.config import MAX_EXTRACT_CHARS
-
-UPLOAD_DIR = os.path.abspath("uploads")
-os.makedirs(UPLOAD_DIR, exist_ok=True)
-
-
-def sanitize_filename(name: str) -> str:
-    """Membersihkan nama file dari karakter berbahaya."""
-    clean = re.sub(r"[^a-zA-Z0-9_\.\-]", "_", os.path.basename(name))
-    return clean or "uploaded_file"
+from modules.db import (
+    save_file_hybrid,
+    get_folder_category,
+    STORAGE_SUBDIRS,
+)
 
 
-def save_uploaded_file(filename: str, file_bytes: bytes) -> str:
-    """Menyimpan file yang diupload ke folder uploads/ dengan nama unik."""
-    safe_name = sanitize_filename(filename)
-    unique_name = f"{int(time.time())}_{secrets.token_hex(3)}_{safe_name}"
-    filepath = os.path.join(UPLOAD_DIR, unique_name)
-    with open(filepath, "wb") as f:
-        f.write(file_bytes)
-    return filepath
+def save_uploaded_file(
+    filename: str,
+    file_bytes: bytes,
+    mime_type: str = "",
+    uploader_id: str = "default",
+    platform: str = "web",
+) -> str:
+    """Menyimpan file yang diupload ke storage terpisah berdasarkan folder kategori
+    dengan deduplikasi hash SHA-256 dan pencatatan ke files.db.
+    Mengembalikan path fisik tempat file disimpan.
+    """
+    res = save_file_hybrid(
+        filename=filename,
+        file_bytes=file_bytes,
+        mime_type=mime_type,
+        uploader_id=uploader_id,
+        platform=platform,
+    )
+    return res["stored_path"]
 
 
 def detect_file_info(filename: str, mime_type: str = "") -> dict:
-    """Mendeteksi kategori dan deskripsi file berdasarkan ekstensi dan MIME type."""
+    """Mendeteksi kategori detail dan subfolder penyimpanan fisik file."""
     ext = os.path.splitext(filename)[1].lower()
+    folder_cat = get_folder_category(filename, mime_type)
 
     image_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"}
     code_exts = {
@@ -72,6 +77,7 @@ def detect_file_info(filename: str, mime_type: str = "") -> dict:
 
     return {
         "category": category,
+        "folder_category": folder_cat,
         "extension": ext,
         "description": description,
     }

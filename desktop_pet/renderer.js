@@ -274,6 +274,7 @@ function updateBlink(deltaTime) {
  * Dilengkapi anatomical clamping dan temporal lerp decay.
  */
 const motionController = new ProceduralMotionController();
+const idleController = new IdleMotionController();
 const directBoneController = new DirectBoneController();
 const roamingController = new DesktopRoamingController();
 

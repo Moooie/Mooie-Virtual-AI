@@ -66,14 +66,15 @@ exports.applyBoneLimits = applyBoneLimits;
   assert.strictEqual(rController.currentMotion, 'talk');
   console.log('✔ Test 2 PASSED: Initial motion is talk');
 
-  // Test 3: Pengujian semua 16 motion tags di Desktop Pet
+  // Test 3: Pengujian semua 19 motion tags di Desktop Pet (termasuk sad, angry, hide_face)
   const allMotions = [
     'greeting', 'wave', 'yay', 'thinking', 'explain', 'embarrassed',
     'determined', 'hold_hands', 'surprised', 'manja', 'pout', 'shy',
     'excited', 'playful', 'awkward', 'talk'
   ];
+  const desktopMotions = [...allMotions, 'sad', 'angry', 'hide_face'];
 
-  allMotions.forEach((m) => {
+  desktopMotions.forEach((m) => {
     rController.setMotion(m);
     assert.strictEqual(rController.currentMotion, m);
     const offsets = rController.update(0.1, 1.0, true, 0.2);
@@ -81,8 +82,10 @@ exports.applyBoneLimits = applyBoneLimits;
     assert.ok(offsets.head, `Head offset for ${m} must exist`);
     assert.ok(offsets.rightUpperArm, `rightUpperArm offset for ${m} must exist`);
     assert.ok(offsets.rightLowerArm, `rightLowerArm offset for ${m} must exist`);
+    const trOffsets = rController.getTransientMotionOffsets(m, 1.0, 1.0);
+    assert.ok(trOffsets && trOffsets.head, `Transient offsets for ${m} must compute cleanly`);
   });
-  console.log('✔ Test 3 PASSED: All 16 motion tags verified & updated cleanly on Desktop Pet');
+  console.log('✔ Test 3 PASSED: All 19 motion tags verified & updated cleanly on Desktop Pet');
 
   // Test 4: Verifikasi khusus Matematika Pose 'greeting'
   rController.setMotion('greeting');
@@ -251,7 +254,8 @@ exports.DirectBoneController = DirectBoneController;
 
   // Test 16: Evaluasi IdleMotionController & Siklus Langkah Berjalan (walk_cycle) & Drag Dangle
   const idleSliceStart = rendererCode.indexOf('class IdleMotionController');
-  const idleSliceEnd = rendererCode.indexOf('const idleController = new IdleMotionController()');
+  const idleSliceEnd = rendererCode.indexOf('function combineOffsets');
+  assert.ok(idleSliceStart !== -1 && idleSliceEnd !== -1, 'motion_controllers.js harus memuat IdleMotionController & combineOffsets');
   const idleEvalScript = `
 const damp = (c, t, r, dt) => c + (t - c) * (1 - Math.exp(-r * Math.max(0, dt)));
 ${rClassAndLimits}
@@ -305,8 +309,105 @@ exports.DesktopRoamingController = DesktopRoamingController;
   assert.strictEqual(toggledOn, true, 'Toggle should re-enable roaming');
   console.log('✔ Test 17 PASSED: Desktop Roaming controller, rotation vector parity (anti-moonwalk) & vocal interruption validated');
 
+  // =========================================================================
+  // SUITE 4: STATIC CONTROLLER INSTANTIATION & MODULE REGRESSION CHECKS
+  // =========================================================================
+  console.log('\n[SUITE 4: STATIC CONTROLLER INSTANTIATION & IMPORT AUDIT]');
+
+  const desktopRendererSrc = fs.readFileSync(path.join(REPO_ROOT, 'desktop_pet', 'renderer.js'), 'utf8');
+  const webAppSrc = fs.readFileSync(path.join(REPO_ROOT, 'web', 'app.js'), 'utf8');
+
+  function assertControllersWired(label, source, expectedControllers) {
+    const importMatch = source.match(/import\s*\{([^}]+)\}\s*from\s*['"]\.\/(?:js\/)?motion_controllers\.js['"]\s*;/);
+    assert.ok(importMatch, `${label} harus mengimpor kontroler dari motion_controllers.js`);
+    const importedNames = importMatch[1]
+      .split(',')
+      .map((s) => s.trim().split(/\s+as\s+/)[0].trim())
+      .filter(Boolean);
+
+    for (const { className, varName } of expectedControllers) {
+      assert.ok(
+        importedNames.includes(className),
+        `${label} harus mengimpor ${className}`
+      );
+      const declRegex = new RegExp(`\\b(?:const|let|var)\\s+${varName}\\s*=\\s*new\\s+${className}\\s*\\(`);
+      assert.ok(
+        declRegex.test(source),
+        `${label} harus mendeklarasikan & menginstansiasi '${varName} = new ${className}(...)'`
+      );
+      const usageRegex = new RegExp(`\\b${varName}\\.`);
+      assert.ok(
+        usageRegex.test(source),
+        `${label} harus menggunakan '${varName}' di loop/handler`
+      );
+    }
+
+    // Pastikan setiap identifier *Controller yang dipakai punya deklarasi const/let/var
+    const usedControllerVars = new Set(
+      [...source.matchAll(/\b([a-z][A-Za-z0-9_]*Controller)\s*\./g)].map((m) => m[1])
+    );
+    for (const ctrlVar of usedControllerVars) {
+      const anyDeclRegex = new RegExp(`\\b(?:const|let|var)\\s+${ctrlVar}\\s*=`);
+      assert.ok(
+        anyDeclRegex.test(source),
+        `${label} mereferensikan '${ctrlVar}' tanpa deklarasi!`
+      );
+    }
+  }
+
+  // Test 18: Verifikasi semua controller diimpor & diinstansiasi di desktop_pet/renderer.js dan web/app.js
+  assertControllersWired('desktop_pet/renderer.js', desktopRendererSrc, [
+    { className: 'IdleMotionController', varName: 'idleController' },
+    { className: 'ProceduralMotionController', varName: 'motionController' },
+    { className: 'DirectBoneController', varName: 'directBoneController' },
+    { className: 'DesktopRoamingController', varName: 'roamingController' },
+  ]);
+  assertControllersWired('web/app.js', webAppSrc, [
+    { className: 'IdleMotionController', varName: 'idleController' },
+    { className: 'ProceduralMotionController', varName: 'motionController' },
+    { className: 'DirectBoneController', varName: 'directBoneController' },
+  ]);
+  // Pastikan file modul motion_controllers.js tidak meninggalkan instansiasi liar
+  assert.ok(
+    !/new\s+(?:IdleMotionController|ProceduralMotionController|DirectBoneController|DesktopRoamingController)\s*\(/.test(rendererCode),
+    'desktop_pet/js/motion_controllers.js tidak boleh menyimpan instance controller liar di module scope'
+  );
+  assert.ok(
+    !/new\s+(?:IdleMotionController|ProceduralMotionController|DirectBoneController)\s*\(/.test(indexHtmlCode),
+    'web/motion_controllers.js tidak boleh menyimpan instance controller liar di module scope'
+  );
+  console.log('✔ Test 18 PASSED: All imported controllers instantiated & declared in desktop_pet/renderer.js and web/app.js');
+
+  // Test 19: Verifikasi deklarasi sleepBed & sleepPlacement serta semua simbol impor relatif
+  assert.ok(/\bconst\s+sleepBed\s*=\s*createSleepBed\s*\(/.test(desktopRendererSrc), 'desktop_pet/renderer.js harus mendeklarasikan sleepBed');
+  assert.ok(/\bconst\s+sleepPlacement\s*=\s*\{/.test(desktopRendererSrc), 'desktop_pet/renderer.js harus mendeklarasikan sleepPlacement');
+
+  function assertRelativeExportsExist(entryRelPath) {
+    const entryAbs = path.join(REPO_ROOT, entryRelPath);
+    const entryDir = path.dirname(entryAbs);
+    const src = fs.readFileSync(entryAbs, 'utf8');
+    for (const m of src.matchAll(/import\s*\{([^}]+)\}\s*from\s*['"](\.[^'"]+)['"]\s*;/g)) {
+      const targetPath = path.resolve(entryDir, m[2]);
+      assert.ok(fs.existsSync(targetPath), `${entryRelPath}: target import '${m[2]}' tidak ditemukan`);
+      const targetSrc = fs.readFileSync(targetPath, 'utf8');
+      const names = m[1]
+        .split(',')
+        .map((s) => s.trim().split(/\s+as\s+/)[0].trim())
+        .filter(Boolean);
+      for (const name of names) {
+        const exported =
+          new RegExp(`export\\s+(?:const|let|var|function|class)\\s+${name}\\b`).test(targetSrc) ||
+          new RegExp(`export\\s*\\{[\\s\\S]*?\\b${name}\\b[\\s\\S]*?\\}`).test(targetSrc);
+        assert.ok(exported, `${entryRelPath}: simbol '${name}' tidak diekspor oleh '${m[2]}'`);
+      }
+    }
+  }
+  assertRelativeExportsExist(path.join('desktop_pet', 'renderer.js'));
+  assertRelativeExportsExist(path.join('web', 'app.js'));
+  console.log('✔ Test 19 PASSED: All relative ES module imports & sleep bindings verified in Desktop Pet and Web');
+
   console.log('\n=========================================================');
-  console.log('🎉 ALL 17 UNIT TESTS PASSED SUCCESSFULLY! (100% PARITY) 🎉');
+  console.log('🎉 ALL 19 UNIT TESTS PASSED SUCCESSFULLY! (100% PARITY) 🎉');
   console.log('=========================================================');
 }
 

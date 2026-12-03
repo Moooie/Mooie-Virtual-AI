@@ -171,6 +171,13 @@ class ProceduralMotionController {
       rightLowerArm: { x: 0, y: 0, z: 0 },
       rightHand: { x: 0, y: 0, z: 0 },
       leftHand: { x: 0, y: 0, z: 0 },
+      // Tulang Kaki & Telapak Kaki (misal gestur angry stomp)
+      leftUpperLeg: { x: 0, y: 0, z: 0 },
+      rightUpperLeg: { x: 0, y: 0, z: 0 },
+      leftLowerLeg: { x: 0, y: 0, z: 0 },
+      rightLowerLeg: { x: 0, y: 0, z: 0 },
+      leftFoot: { x: 0, y: 0, z: 0 },
+      rightFoot: { x: 0, y: 0, z: 0 },
       // Jari Tangan Kanan
       rightIndexProximal: { x: 0, y: 0, z: 0 },
       rightIndexIntermediate: { x: 0, y: 0, z: 0 },
@@ -1512,8 +1519,6 @@ class DesktopRoamingController {
     };
   }
 }
-
-const idleController = new IdleMotionController();
 
 // Menggabungkan offset gerakan berbicara dengan offset idle & direct bone secara aditif.
 function combineOffsets(a, b) {

@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+@theme {
+  /* Warm Studio Paper (Palet C) */
+  --color-canvas: #F5F3EE;
+  --color-sidebar: #EFECE5;
+  --color-surface: #FFFFFF;
+  --color-subtle: #EAE6DC;
+  --color-hairline: #E3DFD5;
+  --color-strong: #CFC9BC;
+
+  --color-ink: #161614;
+  --color-muted: #5F5B53;
+
+  --color-accent-primary: #C84B31;
+  --color-accent-hover: #AE3D26;
+
+  --color-status-running: #2E7D4F;
+  --color-status-warn: #B7791F;
+  --color-status-danger: #C53030;
+
+  --color-console-bg: #1C1B19;
+  --color-console-text: #E9E4DA;
+  --color-console-muted: #A39D91;
+
+  --font-sans: "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root {
+  --bg-canvas: #F5F3EE;
+  --bg-sidebar: #EFECE5;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EAE6DC;
+  --border-hairline: #E3DFD5;
+  --border-strong: #CFC9BC;
+  --text-primary: #161614;
+  --text-secondary: #5F5B53;
+  --accent-primary: #C84B31;
+  --accent-hover: #AE3D26;
+  --status-running: #2E7D4F;
+  --status-warn: #B7791F;
+  --status-danger: #C53030;
+  --console-bg: #1C1B19;
+  --console-text: #E9E4DA;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* Crisp studio controls & accessibility focus ring */
+:where(button, input, select, textarea, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+/* Subtle paper scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: #CFC9BC;
+  border-radius: 4px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: #B4AD9E;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* Dark console scrollbar */
+.console-scroll::-webkit-scrollbar-thumb {
+  background-color: #46433D;
+}
+
+.console-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #625E56;
+}
+
+/* Respect reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

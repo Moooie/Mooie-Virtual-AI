@@ -79,6 +79,7 @@ from modules.llm import (
     stream_multimodal_response,
 )
 from modules.memory import build_system_prompt_with_memory, maybe_consolidate_memory
+import modules.config as _config_mod
 from modules.config import (
     router_client as openai_client,
     LLM_MODEL,
@@ -338,6 +339,8 @@ static_cycles = 0
 has_commented_on_afk = False
 
 # Inisialisasi YouTube Live Chat Reader (Co-Host Livestream) - Dimuat hanya jika aktif di .env
+youtube_chat_lock = threading.Lock()
+youtube_chat_worker_thread: Optional[threading.Thread] = None
 youtube_chat_reader = None
 last_youtube_chat_time = 0.0
 if YOUTUBE_CHAT_ENABLED and YOUTUBE_LIVE_URL:
@@ -369,14 +372,295 @@ def _trigger_browser_abort():
 
 
 def _get_local_voice_status() -> Dict[str, bool]:
-    """Status mikrofon & mode tidur untuk indikator privasi Desktop Pet."""
+    """Status mikrofon, mode tidur, monitor real-time, game agent, dan YouTube Co-Host."""
+    with youtube_chat_lock:
+        yt_connected = bool(
+            youtube_chat_reader is not None and getattr(youtube_chat_reader, "running", False)
+        )
     return {
         "mic_muted": bool(is_mic_muted),
         "listening": bool(vad_voice_detected) and not is_mic_muted,
         "speaking": bool(is_mooie_speaking),
         "processing": bool(is_processing_or_speaking) and not is_mooie_speaking,
         "sleeping": bool(is_sleeping),
+        "realtime_monitor": bool(is_realtime_active),
+        "genshin_auto_active": bool(is_genshin_auto_active),
+        "youtube_connected": yt_connected,
     }
+
+
+def _resolve_youtube_reader_cls():
+    """Mengambil kelas YouTubeChatReader (menghormati override/mock modul)."""
+    if YouTubeChatReader is not None:
+        return YouTubeChatReader
+    from modules.youtube_chat import YouTubeChatReader as _YTReader
+    return _YTReader
+
+
+def _build_youtube_status_locked() -> Dict[str, Any]:
+    """Snapshot status YouTube Live Chat. Pemanggil wajib memegang `youtube_chat_lock`."""
+    reader = youtube_chat_reader
+    running = bool(reader is not None and getattr(reader, "running", False))
+    video_id = str(getattr(reader, "video_id", "") or "") if reader is not None else ""
+    queue_size = 0
+    if reader is not None:
+        get_qsize = getattr(reader, "get_queue_size", None)
+        if callable(get_qsize):
+            try:
+                queue_size = int(get_qsize())
+            except Exception:
+                queue_size = 0
+        elif hasattr(reader, "queue"):
+            try:
+                queue_size = len(reader.queue)
+            except Exception:
+                queue_size = 0
+    return {
+        "enabled": bool(YOUTUBE_CHAT_ENABLED),
+        "running": running,
+        "url": str(YOUTUBE_LIVE_URL or ""),
+        "video_id": video_id,
+        "queue_size": queue_size,
+        "interval": float(YOUTUBE_CHAT_INTERVAL),
+        "only_mention": bool(YOUTUBE_CHAT_ONLY_MENTION),
+    }
+
+
+def _ensure_youtube_worker_locked() -> None:
+    """Pastikan tepat satu thread daemon youtube_chat_worker aktif. Pemanggil memegang `youtube_chat_lock`."""
+    global youtube_chat_worker_thread
+    if youtube_chat_worker_thread is None or not youtube_chat_worker_thread.is_alive():
+        youtube_chat_worker_thread = threading.Thread(
+            target=youtube_chat_worker,
+            daemon=True,
+            name="YouTubeChatWorker",
+        )
+        youtube_chat_worker_thread.start()
+
+
+def _handle_youtube_status() -> Tuple[int, Dict[str, Any]]:
+    """GET /api/youtube/status."""
+    with youtube_chat_lock:
+        return (200, _build_youtube_status_locked())
+
+
+def _handle_youtube_connect(body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    """POST /api/youtube/connect dengan payload {url, interval?, only_mention?}."""
+    global youtube_chat_reader, YOUTUBE_LIVE_URL, YOUTUBE_CHAT_ENABLED
+    global YOUTUBE_CHAT_INTERVAL, YOUTUBE_CHAT_ONLY_MENTION
+
+    url = str(body.get("url") or "").strip()
+    if not url:
+        return (400, {"ok": False, "error": "URL atau Video ID YouTube wajib diisi."})
+
+    parsed_interval: Optional[float] = None
+    if "interval" in body and body["interval"] is not None and str(body["interval"]).strip() != "":
+        try:
+            parsed_interval = float(body["interval"])
+            if parsed_interval <= 0:
+                raise ValueError("interval must be > 0")
+        except (TypeError, ValueError):
+            return (400, {"ok": False, "error": "Field 'interval' harus berupa angka lebih dari 0."})
+
+    parsed_only_mention: Optional[bool] = None
+    if "only_mention" in body and body["only_mention"] is not None:
+        raw_om = body["only_mention"]
+        if isinstance(raw_om, bool):
+            parsed_only_mention = raw_om
+        else:
+            parsed_only_mention = str(raw_om).strip().lower() in {"true", "1", "yes", "on"}
+
+    with youtube_chat_lock:
+        if youtube_chat_reader is not None:
+            try:
+                youtube_chat_reader.stop()
+            except Exception:
+                pass
+            youtube_chat_reader = None
+
+        try:
+            reader_cls = _resolve_youtube_reader_cls()
+        except Exception as exc:
+            YOUTUBE_CHAT_ENABLED = False
+            return (400, {"ok": False, "error": f"Gagal memuat modul YouTubeChatReader: {exc}"})
+
+        try:
+            new_reader = reader_cls(url)
+            started = bool(new_reader.start())
+        except Exception as exc:
+            YOUTUBE_CHAT_ENABLED = False
+            return (400, {"ok": False, "error": f"Gagal memulai YouTubeChatReader: {exc}"})
+
+        if not started:
+            try:
+                new_reader.stop()
+            except Exception:
+                pass
+            YOUTUBE_LIVE_URL = url
+            YOUTUBE_CHAT_ENABLED = False
+            return (400, {"ok": False, "error": "Gagal menghubungkan ke YouTube Live Chat. Pastikan stream sedang LIVE."})
+
+        youtube_chat_reader = new_reader
+        YOUTUBE_LIVE_URL = url
+        YOUTUBE_CHAT_ENABLED = True
+        if parsed_interval is not None:
+            YOUTUBE_CHAT_INTERVAL = parsed_interval
+        if parsed_only_mention is not None:
+            YOUTUBE_CHAT_ONLY_MENTION = parsed_only_mention
+
+        _ensure_youtube_worker_locked()
+        status = _build_youtube_status_locked()
+        return (200, {"ok": True, **status})
+
+
+def _handle_youtube_disconnect(body: Optional[Dict[str, Any]] = None) -> Tuple[int, Dict[str, Any]]:
+    """POST /api/youtube/disconnect."""
+    global youtube_chat_reader, YOUTUBE_CHAT_ENABLED
+    with youtube_chat_lock:
+        if youtube_chat_reader is not None:
+            try:
+                youtube_chat_reader.stop()
+            except Exception:
+                pass
+            youtube_chat_reader = None
+        YOUTUBE_CHAT_ENABLED = False
+        status = _build_youtube_status_locked()
+        return (200, {"ok": True, **status})
+
+
+def _handle_audio_devices() -> Tuple[int, Dict[str, Any]]:
+    """GET /api/audio/devices -> daftar perangkat mikrofon yang tersedia."""
+    default_in = None
+    try:
+        default_dev = getattr(sd, "default", None)
+        dev_pair = getattr(default_dev, "device", None) if default_dev is not None else None
+        if isinstance(dev_pair, (list, tuple)) and len(dev_pair) >= 1:
+            default_in = dev_pair[0]
+        elif hasattr(dev_pair, "__getitem__"):
+            default_in = dev_pair[0]
+        elif isinstance(dev_pair, int):
+            default_in = dev_pair
+    except Exception:
+        default_in = None
+
+    devices = []
+    try:
+        raw_devices = sd.query_devices()
+        if isinstance(raw_devices, dict):
+            raw_list = [raw_devices]
+        else:
+            raw_list = list(raw_devices or [])
+        for idx, dev in enumerate(raw_list):
+            if not isinstance(dev, dict):
+                continue
+            channels = int(dev.get("max_input_channels", 0) or 0)
+            if channels <= 0:
+                continue
+            dev_index = int(dev.get("index", idx))
+            devices.append({
+                "index": dev_index,
+                "name": str(dev.get("name", f"Device {dev_index}")),
+                "channels": channels,
+                "is_default": (default_in is not None and dev_index == default_in),
+            })
+    except Exception:
+        devices = []
+
+    return (200, {"devices": devices, "selected": AUDIO_INPUT_DEVICE})
+
+
+def _sync_game_watcher_config_globals() -> None:
+    """Terapkan nilai konfigurasi terbaru dari modules.config ke global game_watcher."""
+    global LLM_MODEL, LLM_TEMPERATURE, LLM_MAX_TOKENS
+    global STT_MODEL, STT_LANGUAGE
+    global FISH_TTS_ENGINE, TTS_SPEED, FISH_TEMPERATURE, FISH_TOP_P, FISH_REPETITION_PENALTY
+    global TARGET_MONITOR, CAPTURE_WIDTH, CAPTURE_HEIGHT, CAPTURE_QUALITY
+    global REALTIME_SPEAK, STATIC_DIFF_THRESHOLD, AFK_CYCLES_TRIGGER
+    global MIC_MODE, VAD_SILENCE_TIMEOUT, VAD_ENERGY_THRESHOLD, VAD_MAX_SPEECH_TIMEOUT
+    global VAD_NOISE_RATIO, VAD_BAND_RATIO, VAD_HARMONY_MIN, VAD_THRESHOLD_MAX, VAD_SEGMENT_BAND_MIN
+    global VAD_VOICE_GAP_TIMEOUT, VAD_SPECTRAL_BAND, VAD_SPECTRAL_FLOOR_RATIO
+    global STT_NOISE_GATE_BAND, STT_HIGHPASS_HZ, VAD_VOICED_BAND_MIN, VAD_MIN_VOICED_RATIO
+    global VAD_BREATH_BAND, VAD_BREATH_FLOOR_RATIO, VAD_BREATH_MAX_GAP
+    global STT_MIN_AUDIO_SECONDS, STT_MIN_VOICED_RATIO, STT_NO_SPEECH_MAX
+    global STT_HALLUCINATION_BLOCKLIST, STT_HALLUCINATION_MAX_SECONDS, STT_PROMPT
+    global MIC_FAN_FILTER, MIC_AUTO_GAIN, AUDIO_INPUT_DEVICE
+    global YOUTUBE_LIVE_URL, YOUTUBE_CHAT_ENABLED, YOUTUBE_CHAT_INTERVAL, YOUTUBE_CHAT_ONLY_MENTION
+    global VOICE_MODE, VOICE_DUPLEX_PREFETCH, VOICE_DUPLEX_ENERGY_RATIO, VOICE_DUPLEX_MAX_FALSE_BARGEINS
+    global SLEEP_ENABLED, SLEEP_START, SLEEP_END, SLEEP_REPLY_COOLDOWN_MINUTES, SLEEP_RETURN_IDLE_MINUTES
+    global MAX_SPEECH_SECONDS, SLEEP_START_MINUTES, SLEEP_END_MINUTES, vad_effective_threshold
+
+    LLM_MODEL = _config_mod.LLM_MODEL
+    LLM_TEMPERATURE = _config_mod.LLM_TEMPERATURE
+    LLM_MAX_TOKENS = _config_mod.LLM_MAX_TOKENS
+    STT_MODEL = _config_mod.STT_MODEL
+    STT_LANGUAGE = _config_mod.STT_LANGUAGE
+    FISH_TTS_ENGINE = _config_mod.FISH_TTS_ENGINE
+    TTS_SPEED = _config_mod.TTS_SPEED
+    FISH_TEMPERATURE = _config_mod.FISH_TEMPERATURE
+    FISH_TOP_P = _config_mod.FISH_TOP_P
+    FISH_REPETITION_PENALTY = _config_mod.FISH_REPETITION_PENALTY
+    TARGET_MONITOR = _config_mod.TARGET_MONITOR
+    CAPTURE_WIDTH = _config_mod.CAPTURE_WIDTH
+    CAPTURE_HEIGHT = _config_mod.CAPTURE_HEIGHT
+    CAPTURE_QUALITY = _config_mod.CAPTURE_QUALITY
+    REALTIME_SPEAK = _config_mod.REALTIME_SPEAK
+    STATIC_DIFF_THRESHOLD = _config_mod.STATIC_DIFF_THRESHOLD
+    AFK_CYCLES_TRIGGER = _config_mod.AFK_CYCLES_TRIGGER
+    MIC_MODE = _config_mod.MIC_MODE
+    VAD_SILENCE_TIMEOUT = _config_mod.VAD_SILENCE_TIMEOUT
+    VAD_ENERGY_THRESHOLD = _config_mod.VAD_ENERGY_THRESHOLD
+    VAD_MAX_SPEECH_TIMEOUT = _config_mod.VAD_MAX_SPEECH_TIMEOUT
+    VAD_NOISE_RATIO = _config_mod.VAD_NOISE_RATIO
+    VAD_BAND_RATIO = _config_mod.VAD_BAND_RATIO
+    VAD_HARMONY_MIN = _config_mod.VAD_HARMONY_MIN
+    VAD_THRESHOLD_MAX = _config_mod.VAD_THRESHOLD_MAX
+    VAD_SEGMENT_BAND_MIN = _config_mod.VAD_SEGMENT_BAND_MIN
+    VAD_VOICE_GAP_TIMEOUT = _config_mod.VAD_VOICE_GAP_TIMEOUT
+    VAD_SPECTRAL_BAND = _config_mod.VAD_SPECTRAL_BAND
+    VAD_SPECTRAL_FLOOR_RATIO = _config_mod.VAD_SPECTRAL_FLOOR_RATIO
+    STT_NOISE_GATE_BAND = _config_mod.STT_NOISE_GATE_BAND
+    STT_HIGHPASS_HZ = _config_mod.STT_HIGHPASS_HZ
+    VAD_VOICED_BAND_MIN = _config_mod.VAD_VOICED_BAND_MIN
+    VAD_MIN_VOICED_RATIO = _config_mod.VAD_MIN_VOICED_RATIO
+    VAD_BREATH_BAND = _config_mod.VAD_BREATH_BAND
+    VAD_BREATH_FLOOR_RATIO = _config_mod.VAD_BREATH_FLOOR_RATIO
+    VAD_BREATH_MAX_GAP = _config_mod.VAD_BREATH_MAX_GAP
+    STT_MIN_AUDIO_SECONDS = _config_mod.STT_MIN_AUDIO_SECONDS
+    STT_MIN_VOICED_RATIO = _config_mod.STT_MIN_VOICED_RATIO
+    STT_NO_SPEECH_MAX = _config_mod.STT_NO_SPEECH_MAX
+    STT_HALLUCINATION_BLOCKLIST = list(_config_mod.STT_HALLUCINATION_BLOCKLIST)
+    STT_HALLUCINATION_MAX_SECONDS = _config_mod.STT_HALLUCINATION_MAX_SECONDS
+    STT_PROMPT = _config_mod.STT_PROMPT
+    MIC_FAN_FILTER = _config_mod.MIC_FAN_FILTER
+    MIC_AUTO_GAIN = _config_mod.MIC_AUTO_GAIN
+    AUDIO_INPUT_DEVICE = _config_mod.AUDIO_INPUT_DEVICE
+    VOICE_MODE = _config_mod.VOICE_MODE
+    VOICE_DUPLEX_PREFETCH = _config_mod.VOICE_DUPLEX_PREFETCH
+    VOICE_DUPLEX_ENERGY_RATIO = _config_mod.VOICE_DUPLEX_ENERGY_RATIO
+    VOICE_DUPLEX_MAX_FALSE_BARGEINS = _config_mod.VOICE_DUPLEX_MAX_FALSE_BARGEINS
+    SLEEP_ENABLED = _config_mod.SLEEP_ENABLED
+    SLEEP_START = _config_mod.SLEEP_START
+    SLEEP_END = _config_mod.SLEEP_END
+    SLEEP_REPLY_COOLDOWN_MINUTES = _config_mod.SLEEP_REPLY_COOLDOWN_MINUTES
+    SLEEP_RETURN_IDLE_MINUTES = _config_mod.SLEEP_RETURN_IDLE_MINUTES
+
+    MAX_SPEECH_SECONDS = VAD_MAX_SPEECH_TIMEOUT
+    SLEEP_START_MINUTES = _parse_hhmm(SLEEP_START)
+    SLEEP_END_MINUTES = _parse_hhmm(SLEEP_END)
+    vad_effective_threshold = _vad_threshold(vad_noise_floor, VAD_NOISE_RATIO)
+
+    with youtube_chat_lock:
+        YOUTUBE_LIVE_URL = _config_mod.YOUTUBE_LIVE_URL
+        YOUTUBE_CHAT_ENABLED = _config_mod.YOUTUBE_CHAT_ENABLED
+        YOUTUBE_CHAT_INTERVAL = _config_mod.YOUTUBE_CHAT_INTERVAL
+        YOUTUBE_CHAT_ONLY_MENTION = _config_mod.YOUTUBE_CHAT_ONLY_MENTION
+
+
+def _handle_config_reload(body: Optional[Dict[str, Any]] = None) -> Tuple[int, Dict[str, Any]]:
+    """POST /api/config/reload -> muat ulang .env dan sinkronkan global game_watcher."""
+    result = _config_mod.reload_runtime_config()
+    _sync_game_watcher_config_globals()
+    return (200, {"ok": True, "reloaded": result.get("reloaded", [])})
 
 
 GameWatcherLocalHandler = build_local_api_handler(
@@ -390,6 +674,15 @@ GameWatcherLocalHandler = build_local_api_handler(
         "/api/browser_abort": lambda: _trigger_browser_abort,
     },
     voice_status_provider=_get_local_voice_status,
+    json_get_handlers={
+        "/api/youtube/status": _handle_youtube_status,
+        "/api/audio/devices": _handle_audio_devices,
+    },
+    json_post_handlers={
+        "/api/youtube/connect": _handle_youtube_connect,
+        "/api/youtube/disconnect": _handle_youtube_disconnect,
+        "/api/config/reload": _handle_config_reload,
+    },
 )
 
 
@@ -2482,18 +2775,26 @@ def youtube_chat_worker():
     global last_youtube_chat_time
     while True:
         time.sleep(0.6)
-        if not (youtube_chat_reader and YOUTUBE_CHAT_ENABLED and youtube_chat_reader.running):
+        with youtube_chat_lock:
+            reader = youtube_chat_reader
+            enabled = YOUTUBE_CHAT_ENABLED
+            interval = YOUTUBE_CHAT_INTERVAL
+            only_mention = YOUTUBE_CHAT_ONLY_MENTION
+        if not (reader and enabled and getattr(reader, "running", False)):
             continue
 
         now = time.time()
-        if now - last_youtube_chat_time < YOUTUBE_CHAT_INTERVAL:
+        if now - last_youtube_chat_time < interval:
             continue
 
         # Cek prioritas: Jika streamer sedang aktif berbicara atau Mooie sedang bersuara -> tunda sejenak
         if is_processing_or_speaking or is_mooie_speaking or is_voice_recording or vad_voice_detected:
             continue
 
-        comment = youtube_chat_reader.get_next_comment(only_mention=YOUTUBE_CHAT_ONLY_MENTION)
+        try:
+            comment = reader.get_next_comment(only_mention=only_mention)
+        except Exception:
+            continue
         if not comment:
             continue
 
@@ -2707,12 +3008,12 @@ def main():
 
     # Jalankan thread background YouTube Live Chat Reader jika diaktifkan di .env
     if YOUTUBE_CHAT_ENABLED and YOUTUBE_LIVE_URL and youtube_chat_reader:
-        if youtube_chat_reader.start():
-            yt_thread = threading.Thread(target=youtube_chat_worker, daemon=True)
-            yt_thread.start()
-            print("[YouTube Chat] Worker Co-Host siap memproses obrolan penonton!")
-        else:
-            print("[YouTube Chat] Gagal memulai pembaca chat. Pastikan siaran YouTube sedang LIVE.")
+        with youtube_chat_lock:
+            if youtube_chat_reader.start():
+                _ensure_youtube_worker_locked()
+                print("[YouTube Chat] Worker Co-Host siap memproses obrolan penonton!")
+            else:
+                print("[YouTube Chat] Gagal memulai pembaca chat. Pastikan siaran YouTube sedang LIVE.")
 
     # Daftarkan shortcut keyboard global di Windows sebagai proteksi lapis ganda
     keyboard.add_hotkey("ctrl+alt+v", on_voice_hotkey, suppress=False)

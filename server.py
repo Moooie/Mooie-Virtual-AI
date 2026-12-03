@@ -28,6 +28,7 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 from aiohttp import web
 
+import modules.config as _config_mod
 from modules.config import (
     PORT,
     WS_PORT,
@@ -47,6 +48,7 @@ from modules.config import (
     BROWSER_HEADLESS,
     BROWSER_ENGINE,
     BROWSER_KILLSWITCH_KEY,
+    reload_runtime_config,
 )
 from skills import get_registry, SkillContext
 from skills.backup import BackupSkill
@@ -1095,6 +1097,53 @@ def _forbidden_response():
     )
 
 
+def _sync_runtime_config_globals() -> None:
+    """Sinkronkan konstanta global server.py dan atribut skill aktif dari modules.config."""
+    global AUTO_DELETE_DAYS
+    global ENABLE_SUBCONSCIOUS_IDLE, SUBCONSCIOUS_IDLE_MINUTES, SUBCONSCIOUS_MAX_BURST
+    global WEEKLY_BACKUP_ENABLED, BACKUP_INTERVAL_DAYS, BACKUP_MAX_KEEP, BACKUP_DEST_DIR
+    global BROWSER_EPHEMERAL, BROWSER_HEADLESS, BROWSER_ENGINE
+
+    AUTO_DELETE_DAYS = _config_mod.AUTO_DELETE_DAYS
+    ENABLE_SUBCONSCIOUS_IDLE = _config_mod.ENABLE_SUBCONSCIOUS_IDLE
+    SUBCONSCIOUS_IDLE_MINUTES = _config_mod.SUBCONSCIOUS_IDLE_MINUTES
+    SUBCONSCIOUS_MAX_BURST = _config_mod.SUBCONSCIOUS_MAX_BURST
+    WEEKLY_BACKUP_ENABLED = _config_mod.WEEKLY_BACKUP_ENABLED
+    BACKUP_INTERVAL_DAYS = _config_mod.BACKUP_INTERVAL_DAYS
+    BACKUP_MAX_KEEP = _config_mod.BACKUP_MAX_KEEP
+    BACKUP_DEST_DIR = _config_mod.BACKUP_DEST_DIR
+    BROWSER_EPHEMERAL = _config_mod.BROWSER_EPHEMERAL
+    BROWSER_HEADLESS = _config_mod.BROWSER_HEADLESS
+    BROWSER_ENGINE = _config_mod.BROWSER_ENGINE
+
+    bskill = skills_registry.get("backup")
+    if bskill is not None:
+        bskill.backup_dir = os.path.abspath(BACKUP_DEST_DIR)
+        bskill.interval_seconds = BACKUP_INTERVAL_DAYS * 86400
+        bskill.max_keep = BACKUP_MAX_KEEP
+
+    brskill = skills_registry.get("browser")
+    if brskill is not None:
+        brskill.ephemeral = BROWSER_EPHEMERAL
+        brskill.headless = BROWSER_HEADLESS
+        brskill.engine = BROWSER_ENGINE
+
+
+async def config_reload_handler(request):
+    """Endpoint HTTP POST lokal untuk memuat ulang konfigurasi runtime dari .env."""
+    if not _is_local_request(request):
+        return _forbidden_response()
+    try:
+        result = reload_runtime_config()
+        _sync_runtime_config_globals()
+        return web.json_response({
+            "status": "ok",
+            "reloaded": result.get("reloaded", []),
+        })
+    except Exception as e:
+        return web.json_response({"status": "error", "message": str(e)}, status=500)
+
+
 async def browser_abort_handler(request):
     """Endpoint untuk killswitch darurat browser automasi (Pilar No. 5)."""
     if not _is_local_request(request):
@@ -1454,6 +1503,7 @@ _PRIVATE_STATIC_PREFIXES = (
     "/skills",
     "/game_watcher",
     "/desktop_pet",
+    "/control_center",
     "/tests",
     "/workspace",
     "/data",
@@ -1490,6 +1540,7 @@ async def start_aiohttp_server(port=8000):
     app = web.Application(middlewares=[static_security_middleware])
     app.router.add_get('/api/health', health_handler)
     app.router.add_get('/api/memory', health_handler)
+    app.router.add_post('/api/config/reload', config_reload_handler)
     app.router.add_get('/api/companion/overview', companion_overview_handler)
     app.router.add_get('/ws', aiohttp_ws_route)
     app.router.add_post('/api/gamewatcher/speak', gamewatcher_speak_handler)
@@ -1554,14 +1605,14 @@ async def subconscious_idle_task():
     global last_thought_timestamp, idle_thought_burst_count
     if not ENABLE_SUBCONSCIOUS_IDLE:
         print("[Subconscious Idle] Fitur monolog batin dinonaktifkan via .env.")
-        return
-
-    idle_seconds_needed = max(120, int(SUBCONSCIOUS_IDLE_MINUTES * 60))
-    min_cooldown = max(180, int(SUBCONSCIOUS_IDLE_MINUTES * 45))
 
     while True:
         await asyncio.sleep(30)
+        if not ENABLE_SUBCONSCIOUS_IDLE:
+            continue
         try:
+            idle_seconds_needed = max(120, int(SUBCONSCIOUS_IDLE_MINUTES * 60))
+            min_cooldown = max(180, int(SUBCONSCIOUS_IDLE_MINUTES * 45))
             now = time.time()
             # Hanya picu jika ada client yang aktif (Desktop Pet atau Web)
             if desktop_pet_clients or web_clients:
@@ -1590,23 +1641,23 @@ async def periodic_weekly_backup_task():
     """Tugas latar belakang untuk memeriksa dan menjalankan backup mingguan otomatis (Pilar No. 1)."""
     if not WEEKLY_BACKUP_ENABLED:
         print("[Backup Scheduler] Backup mingguan otomatis dinonaktifkan via config.")
-        return
 
     # Delay 10 detik saat boot agar startup server tidak tertunda
     await asyncio.sleep(10)
     while True:
-        try:
-            bskill = skills_registry.get("backup")
-            if bskill and bskill.should_run_backup():
-                print("[Backup Scheduler] Interval 7 hari tercapai. Menjalankan backup otomatis...")
-                ctx = SkillContext(caller="scheduler", is_admin=True)
-                res = await asyncio.to_thread(bskill.execute, ctx)
-                if res.success:
-                    print(f"[Backup Scheduler] Sukses: {res.message}")
-                else:
-                    print(f"[Backup Scheduler] Gagal: {res.error}")
-        except Exception as e:
-            print(f"[Backup Scheduler] Catatan error task: {e}")
+        if WEEKLY_BACKUP_ENABLED:
+            try:
+                bskill = skills_registry.get("backup")
+                if bskill and bskill.should_run_backup():
+                    print("[Backup Scheduler] Interval 7 hari tercapai. Menjalankan backup otomatis...")
+                    ctx = SkillContext(caller="scheduler", is_admin=True)
+                    res = await asyncio.to_thread(bskill.execute, ctx)
+                    if res.success:
+                        print(f"[Backup Scheduler] Sukses: {res.message}")
+                    else:
+                        print(f"[Backup Scheduler] Gagal: {res.error}")
+            except Exception as e:
+                print(f"[Backup Scheduler] Catatan error task: {e}")
 
         # Periksa ulang setiap 6 jam
         await asyncio.sleep(6 * 3600)

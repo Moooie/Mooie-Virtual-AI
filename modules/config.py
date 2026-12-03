@@ -2,23 +2,29 @@
 Semua konfigurasi dibaca terpusat dari file .env di root proyek.
 """
 import os
+import sys
+import threading
 from pathlib import Path
 from openai import OpenAI
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+_RELOAD_LOCK = threading.Lock()
 
 
-def load_env_file():
+def load_env_file(env_path=None):
     """Membaca file .env jika ada dan memasukkannya ke os.environ secara otomatis.
     Pengaturan di .env selalu diprioritaskan.
     """
-    candidate_paths = [
-        str(BASE_DIR / ".env"),
-        os.path.join(os.getcwd(), ".env"),
-    ]
-    for env_path in candidate_paths:
-        if os.path.exists(env_path):
-            with open(env_path, "r", encoding="utf-8") as f:
+    if env_path is not None:
+        candidate_paths = [str(env_path)]
+    else:
+        candidate_paths = [
+            str(BASE_DIR / ".env"),
+            os.path.join(os.getcwd(), ".env"),
+        ]
+    for path in candidate_paths:
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
                 for line in f:
                     line = line.strip()
                     if line and not line.startswith("#") and "=" in line:
@@ -382,3 +388,283 @@ Aturan Penting dalam Berkomunikasi dan Berperan:
    - Awali tanggapanmu dengan 1 celetukan atau klausa pembuka pendek yang alami (2-4 kata, contoh: 'Wah, seru tuh!', 'Eh, sebentar ya...', 'Hmm, kalau itu...', 'Wah, asik!').
    - Setelah itu lanjutkan kalimat intimu secara santai, ceria, dan luwes.
 """
+
+
+def _env_bool(key: str, default: bool, truthy=("true", "1", "yes", "on")) -> bool:
+    raw = os.environ.get(key)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in truthy
+
+
+def _env_int(key: str, default: int) -> int:
+    raw = os.environ.get(key)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return int(raw.strip())
+    except ValueError:
+        return default
+
+
+def _env_float(key: str, default: float) -> float:
+    raw = os.environ.get(key)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return float(raw.strip())
+    except ValueError:
+        return default
+
+
+def _env_nonempty_str(key: str, default: str, lower: bool = False) -> str:
+    raw = os.environ.get(key)
+    if raw is None or raw.strip() == "":
+        return default.lower() if lower else default
+    val = raw.strip()
+    return val.lower() if lower else val
+
+
+_DEFAULT_HALLUCINATION_BLOCKLIST = (
+    "selamat menikmati|selamat makan|terima kasih|thank you|thanks for watching|"
+    "thank you for watching|subtitles by|subtitle by|sampai jumpa|"
+    "jangan lupa subscribe|semoga bermanfaat|indonesia|..."
+)
+
+_SYNC_SIBLING_MODULES = (
+    "modules.cleaner",
+    "modules.memory",
+    "modules.llm",
+    "modules.tts",
+)
+
+
+def reload_runtime_config() -> dict:
+    """Memuat ulang konfigurasi runtime dari BASE_DIR/.env ke os.environ dan konstanta modul."""
+    global USER_NAME, USER_FILTER_NAMES, ALLOW_USER_NAME_MENTION
+    global YOUTUBE_LIVE_URL, YOUTUBE_CHAT_ENABLED, YOUTUBE_CHAT_INTERVAL, YOUTUBE_CHAT_ONLY_MENTION
+    global SLEEP_ENABLED, SLEEP_START, SLEEP_END, SLEEP_REPLY_COOLDOWN_MINUTES, SLEEP_RETURN_IDLE_MINUTES
+    global VOICE_MODE, VOICE_DUPLEX_PREFETCH, VOICE_DUPLEX_ENERGY_RATIO, VOICE_DUPLEX_MAX_FALSE_BARGEINS
+    global MIC_MODE, MIC_FAN_FILTER, MIC_AUTO_GAIN
+    global PIANO_ENABLED, PIANO_URL, PIANO_BPM
+    global BROWSER_HEADLESS, BROWSER_EPHEMERAL, BROWSER_ENGINE
+    global WEEKLY_BACKUP_ENABLED, BACKUP_INTERVAL_DAYS, BACKUP_MAX_KEEP, BACKUP_DEST_DIR
+    global ENABLE_SUBCONSCIOUS_IDLE, SUBCONSCIOUS_IDLE_MINUTES, SUBCONSCIOUS_MAX_BURST
+    global AUTO_DELETE_DAYS, TARGET_MONITOR, GAMEWATCHER_REALTIME_SPEAK, REALTIME_SPEAK
+    global LLM_MODEL, LLM_TEMPERATURE, LLM_MAX_TOKENS, VLM_MODEL, VLM_MAX_TOKENS
+    global STT_MODEL, STT_LANGUAGE, STT_PROMPT
+    global FISH_TTS_ENGINE, TTS_SPEED, FISH_TEMPERATURE, FISH_TOP_P, FISH_REPETITION_PENALTY
+    global AUDIO_INPUT_DEVICE
+    global CAPTURE_WIDTH, CAPTURE_HEIGHT, CAPTURE_QUALITY, STATIC_DIFF_THRESHOLD, AFK_CYCLES_TRIGGER
+    global VAD_SILENCE_TIMEOUT, VAD_ENERGY_THRESHOLD, VAD_MAX_SPEECH_TIMEOUT
+    global VAD_NOISE_RATIO, VAD_BAND_RATIO, VAD_HARMONY_MIN, VAD_THRESHOLD_MAX
+    global VAD_SPECTRAL_BAND, VAD_SPECTRAL_FLOOR_RATIO, VAD_SEGMENT_BAND_MIN
+    global VAD_VOICE_GAP_TIMEOUT, VAD_VOICED_BAND_MIN, VAD_MIN_VOICED_RATIO
+    global VAD_BREATH_BAND, VAD_BREATH_FLOOR_RATIO, VAD_BREATH_MAX_GAP
+    global STT_NOISE_GATE_BAND, STT_HIGHPASS_HZ, STT_MIN_AUDIO_SECONDS
+    global STT_MIN_VOICED_RATIO, STT_NO_SPEECH_MAX
+    global STT_HALLUCINATION_BLOCKLIST, STT_HALLUCINATION_MAX_SECONDS
+
+    with _RELOAD_LOCK:
+        load_env_file(BASE_DIR / ".env")
+
+        USER_NAME = os.environ.get("USER_NAME", "").strip()
+        USER_FILTER_NAMES = [
+            name.strip()
+            for name in os.environ.get("USER_FILTER_NAMES", "").split(",")
+            if name.strip()
+        ]
+        ALLOW_USER_NAME_MENTION = _env_bool("ALLOW_USER_NAME_MENTION", False)
+
+        YOUTUBE_LIVE_URL = os.environ.get("YOUTUBE_LIVE_URL", "").strip()
+        YOUTUBE_CHAT_ENABLED = _env_bool("YOUTUBE_CHAT_ENABLED", False)
+        YOUTUBE_CHAT_INTERVAL = _env_float("YOUTUBE_CHAT_INTERVAL", 25.0)
+        YOUTUBE_CHAT_ONLY_MENTION = _env_bool("YOUTUBE_CHAT_ONLY_MENTION", False)
+
+        SLEEP_ENABLED = _env_bool("SLEEP_ENABLED", True)
+        SLEEP_START = _env_nonempty_str("SLEEP_START", "23:59")
+        SLEEP_END = _env_nonempty_str("SLEEP_END", "04:30")
+        SLEEP_REPLY_COOLDOWN_MINUTES = _env_float("SLEEP_REPLY_COOLDOWN_MINUTES", 30.0)
+        SLEEP_RETURN_IDLE_MINUTES = _env_float("SLEEP_RETURN_IDLE_MINUTES", 30.0)
+
+        VOICE_MODE = _env_nonempty_str("VOICE_MODE", "turn_based", lower=True)
+        VOICE_DUPLEX_PREFETCH = _env_bool("VOICE_DUPLEX_PREFETCH", True)
+        VOICE_DUPLEX_ENERGY_RATIO = _env_float("VOICE_DUPLEX_ENERGY_RATIO", 3.2)
+        VOICE_DUPLEX_MAX_FALSE_BARGEINS = _env_int("VOICE_DUPLEX_MAX_FALSE_BARGEINS", 5)
+
+        MIC_MODE = _env_nonempty_str("MIC_MODE", "continuous", lower=True)
+        MIC_FAN_FILTER = _env_bool("MIC_FAN_FILTER", True)
+        MIC_AUTO_GAIN = _env_bool("MIC_AUTO_GAIN", True)
+
+        PIANO_ENABLED = _env_bool("PIANO_ENABLED", False)
+        PIANO_URL = _env_nonempty_str("PIANO_URL", "https://www.onlinepianist.com/virtual-piano")
+        PIANO_BPM = _env_float("PIANO_BPM", 100.0)
+
+        BROWSER_HEADLESS = _env_bool("BROWSER_HEADLESS", False)
+        BROWSER_EPHEMERAL = _env_bool("BROWSER_EPHEMERAL", True)
+        BROWSER_ENGINE = _env_nonempty_str("BROWSER_ENGINE", "auto", lower=True)
+
+        WEEKLY_BACKUP_ENABLED = _env_bool("WEEKLY_BACKUP_ENABLED", True)
+        BACKUP_INTERVAL_DAYS = _env_int("BACKUP_INTERVAL_DAYS", 7)
+        BACKUP_MAX_KEEP = _env_int("BACKUP_MAX_KEEP", 8)
+        BACKUP_DEST_DIR = _env_nonempty_str(
+            "BACKUP_DEST_DIR",
+            str(BASE_DIR / "berisi backup file" / "weekly"),
+        )
+
+        ENABLE_SUBCONSCIOUS_IDLE = _env_bool("ENABLE_SUBCONSCIOUS_IDLE", True)
+        SUBCONSCIOUS_IDLE_MINUTES = _env_float("SUBCONSCIOUS_IDLE_MINUTES", 7.0)
+        SUBCONSCIOUS_MAX_BURST = _env_int("SUBCONSCIOUS_MAX_BURST", 1)
+
+        AUTO_DELETE_DAYS = _env_int("AUTO_DELETE_DAYS", 7)
+        TARGET_MONITOR = _env_int("TARGET_MONITOR", 2)
+        GAMEWATCHER_REALTIME_SPEAK = _env_bool("GAMEWATCHER_REALTIME_SPEAK", False)
+        REALTIME_SPEAK = GAMEWATCHER_REALTIME_SPEAK
+
+        LLM_MODEL = _env_nonempty_str("LLM_MODEL", "ag/gemini-3.8-flash-high")
+        LLM_TEMPERATURE = _env_float("LLM_TEMPERATURE", 0.75)
+        LLM_MAX_TOKENS = _env_int("LLM_MAX_TOKENS", 800)
+        VLM_MODEL = _env_nonempty_str("VLM_MODEL", LLM_MODEL)
+        VLM_MAX_TOKENS = _env_int("VLM_MAX_TOKENS", 1200)
+
+        STT_MODEL = _env_nonempty_str("STT_MODEL", "whisper-large-v3-turbo")
+        STT_LANGUAGE = _env_nonempty_str("STT_LANGUAGE", "id")
+        STT_PROMPT = _env_nonempty_str(
+            "STT_PROMPT",
+            "Percakapan santai bahasa Indonesia bersama Mooie.",
+        )
+
+        FISH_TTS_ENGINE = _env_nonempty_str("FISH_TTS_ENGINE", "s2.1-pro-free")
+        TTS_SPEED = _env_float("TTS_SPEED", 1.0)
+        FISH_TEMPERATURE = _env_float("FISH_TEMPERATURE", 0.74)
+        FISH_TOP_P = _env_float("FISH_TOP_P", 0.92)
+        FISH_REPETITION_PENALTY = _env_float("FISH_REPETITION_PENALTY", 1.00)
+
+        _aid_val = os.environ.get("AUDIO_INPUT_DEVICE", "").strip()
+        AUDIO_INPUT_DEVICE = int(_aid_val) if _aid_val.isdigit() else (_aid_val if _aid_val else None)
+
+        CAPTURE_WIDTH = _env_int("CAPTURE_WIDTH", 1280)
+        CAPTURE_HEIGHT = _env_int("CAPTURE_HEIGHT", 720)
+        CAPTURE_QUALITY = _env_int("CAPTURE_QUALITY", 75)
+        STATIC_DIFF_THRESHOLD = _env_float("STATIC_DIFF_THRESHOLD", 1.5)
+        AFK_CYCLES_TRIGGER = _env_int("AFK_CYCLES_TRIGGER", 4)
+
+        VAD_SILENCE_TIMEOUT = _env_float("VAD_SILENCE_TIMEOUT", 1.0)
+        VAD_ENERGY_THRESHOLD = _env_float("VAD_ENERGY_THRESHOLD", 0.0055)
+        VAD_MAX_SPEECH_TIMEOUT = _env_float("VAD_MAX_SPEECH_TIMEOUT", 90.0)
+        VAD_NOISE_RATIO = _env_float("VAD_NOISE_RATIO", 2.2)
+        VAD_BAND_RATIO = _env_float("VAD_BAND_RATIO", 0.30)
+        VAD_HARMONY_MIN = _env_float("VAD_HARMONY_MIN", 0.30)
+        VAD_THRESHOLD_MAX = _env_float("VAD_THRESHOLD_MAX", 0.045)
+        VAD_SPECTRAL_BAND = _env_float("VAD_SPECTRAL_BAND", 0.55)
+        VAD_SPECTRAL_FLOOR_RATIO = _env_float("VAD_SPECTRAL_FLOOR_RATIO", 1.2)
+        VAD_SEGMENT_BAND_MIN = _env_float("VAD_SEGMENT_BAND_MIN", 0.30)
+        VAD_VOICE_GAP_TIMEOUT = _env_float("VAD_VOICE_GAP_TIMEOUT", 3.0)
+        VAD_VOICED_BAND_MIN = _env_float("VAD_VOICED_BAND_MIN", 0.30)
+        VAD_MIN_VOICED_RATIO = _env_float("VAD_MIN_VOICED_RATIO", 0.20)
+        VAD_BREATH_BAND = _env_float("VAD_BREATH_BAND", 0.30)
+        VAD_BREATH_FLOOR_RATIO = _env_float("VAD_BREATH_FLOOR_RATIO", 2.0)
+        VAD_BREATH_MAX_GAP = _env_float("VAD_BREATH_MAX_GAP", 3.0)
+
+        STT_NOISE_GATE_BAND = _env_float("STT_NOISE_GATE_BAND", 0.12)
+        STT_HIGHPASS_HZ = _env_float("STT_HIGHPASS_HZ", 200.0)
+        STT_MIN_AUDIO_SECONDS = _env_float("STT_MIN_AUDIO_SECONDS", 0.8)
+        STT_MIN_VOICED_RATIO = _env_float("STT_MIN_VOICED_RATIO", 0.05)
+        STT_NO_SPEECH_MAX = _env_float("STT_NO_SPEECH_MAX", 0.6)
+        raw_blocklist = os.environ.get("STT_HALLUCINATION_BLOCKLIST")
+        if raw_blocklist is None:
+            raw_blocklist = _DEFAULT_HALLUCINATION_BLOCKLIST
+        STT_HALLUCINATION_BLOCKLIST = [p.strip() for p in raw_blocklist.split("|") if p.strip()]
+        STT_HALLUCINATION_MAX_SECONDS = _env_float("STT_HALLUCINATION_MAX_SECONDS", 4.0)
+
+        reloaded_keys = [
+            "USER_NAME",
+            "USER_FILTER_NAMES",
+            "ALLOW_USER_NAME_MENTION",
+            "YOUTUBE_LIVE_URL",
+            "YOUTUBE_CHAT_ENABLED",
+            "YOUTUBE_CHAT_INTERVAL",
+            "YOUTUBE_CHAT_ONLY_MENTION",
+            "SLEEP_ENABLED",
+            "SLEEP_START",
+            "SLEEP_END",
+            "SLEEP_REPLY_COOLDOWN_MINUTES",
+            "SLEEP_RETURN_IDLE_MINUTES",
+            "VOICE_MODE",
+            "VOICE_DUPLEX_PREFETCH",
+            "VOICE_DUPLEX_ENERGY_RATIO",
+            "VOICE_DUPLEX_MAX_FALSE_BARGEINS",
+            "MIC_MODE",
+            "MIC_FAN_FILTER",
+            "MIC_AUTO_GAIN",
+            "PIANO_ENABLED",
+            "PIANO_URL",
+            "PIANO_BPM",
+            "BROWSER_HEADLESS",
+            "BROWSER_EPHEMERAL",
+            "BROWSER_ENGINE",
+            "WEEKLY_BACKUP_ENABLED",
+            "BACKUP_INTERVAL_DAYS",
+            "BACKUP_MAX_KEEP",
+            "BACKUP_DEST_DIR",
+            "ENABLE_SUBCONSCIOUS_IDLE",
+            "SUBCONSCIOUS_IDLE_MINUTES",
+            "SUBCONSCIOUS_MAX_BURST",
+            "AUTO_DELETE_DAYS",
+            "TARGET_MONITOR",
+            "GAMEWATCHER_REALTIME_SPEAK",
+            "REALTIME_SPEAK",
+            "LLM_MODEL",
+            "LLM_TEMPERATURE",
+            "LLM_MAX_TOKENS",
+            "VLM_MODEL",
+            "VLM_MAX_TOKENS",
+            "STT_MODEL",
+            "STT_LANGUAGE",
+            "STT_PROMPT",
+            "FISH_TTS_ENGINE",
+            "TTS_SPEED",
+            "FISH_TEMPERATURE",
+            "FISH_TOP_P",
+            "FISH_REPETITION_PENALTY",
+            "AUDIO_INPUT_DEVICE",
+            "CAPTURE_WIDTH",
+            "CAPTURE_HEIGHT",
+            "CAPTURE_QUALITY",
+            "STATIC_DIFF_THRESHOLD",
+            "AFK_CYCLES_TRIGGER",
+            "VAD_SILENCE_TIMEOUT",
+            "VAD_ENERGY_THRESHOLD",
+            "VAD_MAX_SPEECH_TIMEOUT",
+            "VAD_NOISE_RATIO",
+            "VAD_BAND_RATIO",
+            "VAD_HARMONY_MIN",
+            "VAD_THRESHOLD_MAX",
+            "VAD_SPECTRAL_BAND",
+            "VAD_SPECTRAL_FLOOR_RATIO",
+            "VAD_SEGMENT_BAND_MIN",
+            "VAD_VOICE_GAP_TIMEOUT",
+            "VAD_VOICED_BAND_MIN",
+            "VAD_MIN_VOICED_RATIO",
+            "VAD_BREATH_BAND",
+            "VAD_BREATH_FLOOR_RATIO",
+            "VAD_BREATH_MAX_GAP",
+            "STT_NOISE_GATE_BAND",
+            "STT_HIGHPASS_HZ",
+            "STT_MIN_AUDIO_SECONDS",
+            "STT_MIN_VOICED_RATIO",
+            "STT_NO_SPEECH_MAX",
+            "STT_HALLUCINATION_BLOCKLIST",
+            "STT_HALLUCINATION_MAX_SECONDS",
+        ]
+
+        mod_globals = globals()
+        for mod_name in _SYNC_SIBLING_MODULES:
+            mod = sys.modules.get(mod_name)
+            if mod is None:
+                continue
+            for key in reloaded_keys:
+                if hasattr(mod, key):
+                    setattr(mod, key, mod_globals[key])
+
+        return {"reloaded": reloaded_keys}

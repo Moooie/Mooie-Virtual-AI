@@ -100,3 +100,9 @@ desktop_pet_unity/
 test.html
 data/*.db
 data/*.sqlite*
+
+# 14. Tauri v2 Control Center Build Artifacts
+control_center/node_modules/
+control_center/dist/
+control_center/src-tauri/target/
+control_center/src-tauri/gen/schemas/

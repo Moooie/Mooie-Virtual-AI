@@ -211,20 +211,28 @@ pub struct ProcessManager {
     app_handle: Mutex<Option<AppHandle>>,
 }
 
+/// Walks up from `exe_path.parent()` until a directory containing `server.py` is found.
+pub fn resolve_workspace_root_from_exe(exe_path: &Path) -> Option<PathBuf> {
+    let mut dir = exe_path.parent();
+    for _ in 0..8 {
+        if let Some(d) = dir {
+            if d.join("server.py").is_file() {
+                return Some(d.to_path_buf());
+            }
+            dir = d.parent();
+        } else {
+            break;
+        }
+    }
+    None
+}
+
 /// Resolves the Mooie repository root by walking up from the executable directory
 /// until a directory containing `server.py` is found (fallback: `current_dir`).
 pub fn resolve_workspace_root() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
-        let mut dir = exe.parent();
-        for _ in 0..8 {
-            if let Some(d) = dir {
-                if d.join("server.py").is_file() {
-                    return d.to_path_buf();
-                }
-                dir = d.parent();
-            } else {
-                break;
-            }
+        if let Some(root) = resolve_workspace_root_from_exe(&exe) {
+            return root;
         }
     }
 
@@ -1185,5 +1193,13 @@ mod tests {
         let snap = pm.snapshot();
         assert_eq!(snap.len(), 4);
         assert!(snap.iter().all(|s| s.status == ServiceStatus::Stopped && s.pid.is_none()));
+    }
+
+    #[test]
+    fn resolves_workspace_root_when_exe_is_in_repo_root() {
+        let root = resolve_workspace_root();
+        let fake_root_exe = root.join("Mooie AI.exe");
+        let resolved = resolve_workspace_root_from_exe(&fake_root_exe);
+        assert_eq!(resolved.as_deref(), Some(root.as_path()));
     }
 }

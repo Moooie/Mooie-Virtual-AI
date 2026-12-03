@@ -41,5 +41,23 @@ if not "%BUILD_ERR%"=="0" (
     exit /b %BUILD_ERR%
 )
 
-echo [OK] Binary siap di: %~dp0src-tauri\target\release\mooie-control-center.exe
+set "SRC_EXE=%~dp0src-tauri\target\release\mooie-control-center.exe"
+set "SRC_DLL=%~dp0src-tauri\target\release\WebView2Loader.dll"
+set "ROOT_EXE=%~dp0..\Mooie AI.exe"
+set "ROOT_DLL=%~dp0..\WebView2Loader.dll"
+copy /Y "%SRC_EXE%" "%ROOT_EXE%" >nul
+if errorlevel 1 (
+    echo [ERROR] Gagal menyalin binary ke %ROOT_EXE%. Pastikan Mooie AI.exe tidak sedang berjalan.
+    exit /b 1
+)
+if exist "%SRC_DLL%" (
+    copy /Y "%SRC_DLL%" "%ROOT_DLL%" >nul
+    if errorlevel 1 (
+        echo [ERROR] Gagal menyalin WebView2Loader.dll ke %ROOT_DLL%.
+        exit /b 1
+    )
+)
+
+echo [OK] Binary siap di: %SRC_EXE%
+echo [OK] Launcher root siap di: %ROOT_EXE%
 exit /b 0

@@ -9,6 +9,7 @@ mod win_job;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -30,12 +31,18 @@ fn default_pet_runtime() -> String {
     "tauri".to_string()
 }
 
+fn default_auto_start_on_launch() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PersistedSettings {
     #[serde(default)]
     dev_watcher: DevWatcherConfig,
     #[serde(default = "default_pet_runtime")]
     pet_runtime: String,
+    #[serde(default = "default_auto_start_on_launch")]
+    auto_start_on_launch: bool,
 }
 
 impl Default for PersistedSettings {
@@ -43,6 +50,7 @@ impl Default for PersistedSettings {
         Self {
             dev_watcher: DevWatcherConfig::default(),
             pet_runtime: default_pet_runtime(),
+            auto_start_on_launch: default_auto_start_on_launch(),
         }
     }
 }
@@ -60,11 +68,13 @@ struct SystemFlags {
     workspace_root: String,
     dev_watcher: DevWatcherConfig,
     pet_runtime: String,
+    auto_start_on_launch: bool,
 }
 
 struct AppState {
     process_manager: Arc<ProcessManager>,
     file_watcher: Arc<FileWatcherManager>,
+    auto_start_on_launch: Arc<AtomicBool>,
     settings_path: Option<PathBuf>,
     settings_lock: Mutex<()>,
 }
@@ -96,6 +106,7 @@ impl AppState {
         PersistedSettings {
             dev_watcher: self.file_watcher.get_config(),
             pet_runtime: self.process_manager.get_pet_runtime(),
+            auto_start_on_launch: self.auto_start_on_launch.load(Ordering::Relaxed),
         }
     }
 }
@@ -144,7 +155,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 
     TrayIconBuilder::with_id("mooie-control-center-tray")
         .icon(icon)
-        .tooltip("Mooie Control Center")
+        .tooltip("Mooie AI")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
@@ -358,6 +369,7 @@ fn get_system_flags(state: State<'_, AppState>) -> SystemFlags {
             .into_owned(),
         dev_watcher: state.file_watcher.get_config(),
         pet_runtime: state.process_manager.get_pet_runtime(),
+        auto_start_on_launch: state.auto_start_on_launch.load(Ordering::Relaxed),
     }
 }
 
@@ -395,6 +407,17 @@ fn set_pet_runtime(state: State<'_, AppState>, runtime: String) -> Result<(), St
     Ok(())
 }
 
+#[tauri::command]
+fn set_auto_start_on_launch(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    let prev = state.auto_start_on_launch.swap(enabled, Ordering::Relaxed);
+    let persisted = state.current_persisted_settings();
+    if let Err(err) = state.save_settings(&persisted) {
+        state.auto_start_on_launch.store(prev, Ordering::Relaxed);
+        return Err(err);
+    }
+    Ok(())
+}
+
 fn main() {
     // Hapus __COMPAT_LAYER agar WebView2 di Windows selalu menerima HWND yang valid.
     std::env::remove_var("__COMPAT_LAYER");
@@ -429,6 +452,7 @@ fn main() {
             relaunch_as_admin,
             set_dev_watcher_config,
             set_pet_runtime,
+            set_auto_start_on_launch,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -460,9 +484,14 @@ fn main() {
                 initial_settings.dev_watcher.clone(),
             ));
 
+            let auto_start_enabled = initial_settings.auto_start_on_launch;
+            let auto_start_on_launch = Arc::new(AtomicBool::new(auto_start_enabled));
+            let pm_for_autostart = Arc::clone(&process_manager);
+
             app.manage(AppState {
                 process_manager,
                 file_watcher,
+                auto_start_on_launch,
                 settings_path,
                 settings_lock: Mutex::new(()),
             });
@@ -471,10 +500,18 @@ fn main() {
                 eprintln!("[Tray] Gagal membuat system tray: {}", err);
             }
 
+            let skip_autostart = std::env::args().any(|arg| arg == "--no-autostart");
+            if auto_start_enabled && !skip_autostart {
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(450));
+                    let _ = pm_for_autostart.start_all_services();
+                });
+            }
+
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("Gagal membangun aplikasi Mooie Control Center");
+        .expect("Gagal membangun aplikasi Mooie AI");
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
@@ -484,4 +521,27 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn persisted_settings_defaults_auto_start_on_launch_to_true() {
+        let parsed: PersistedSettings =
+            serde_json::from_str(r#"{"pet_runtime":"tauri"}"#).expect("valid json");
+        assert!(parsed.auto_start_on_launch);
+        assert_eq!(parsed.pet_runtime, "tauri");
+        assert!(PersistedSettings::default().auto_start_on_launch);
+    }
+
+    #[test]
+    fn persisted_settings_respects_explicit_auto_start_false() {
+        let parsed: PersistedSettings =
+            serde_json::from_str(r#"{"pet_runtime":"electron","auto_start_on_launch":false}"#)
+                .expect("valid json");
+        assert!(!parsed.auto_start_on_launch);
+        assert_eq!(parsed.pet_runtime, "electron");
+    }
 }

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Mooie Control Center",
+  "productName": "Mooie AI",
   "version": "1.0.0",
   "identifier": "ai.mooie.controlcenter",
   "build": {
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Mooie Control Center",
+        "title": "Mooie AI — Control Center",
         "width": 1180,
         "height": 760,
         "minWidth": 960,

@@ -17,6 +17,7 @@ export function DeveloperToolsPage({ store, onOpenBuildLogs }: DeveloperToolsPag
 
   const watcher = store.systemFlags.dev_watcher;
   const petRuntime = store.systemFlags.pet_runtime;
+  const autoStartOnLaunch = store.systemFlags.auto_start_on_launch;
 
   function updateWatcher(patch: Partial<DevWatcherConfig>) {
     void store.handleUpdateDevWatcher({ ...watcher, ...patch });
@@ -45,6 +46,26 @@ export function DeveloperToolsPage({ store, onOpenBuildLogs }: DeveloperToolsPag
 
   return (
     <div className="space-y-6">
+      {/* App Launch Auto-Start */}
+      <SectionCard
+        title="Peluncuran Aplikasi (Mooie AI.exe)"
+        description="Atur perilaku otomatis saat aplikasi utama Mooie AI.exe dibuka."
+        action={
+          <StatusLed
+            tone={autoStartOnLaunch ? 'running' : 'idle'}
+            label={autoStartOnLaunch ? 'Auto-Start Aktif' : 'Mode Siaga'}
+          />
+        }
+      >
+        <ToggleSwitch
+          id="auto-start-on-launch"
+          checked={autoStartOnLaunch}
+          onChange={(enabled) => void store.handleUpdateAutoStartOnLaunch(enabled)}
+          label="Otomatis nyalakan semua layanan saat Mooie AI.exe dibuka"
+          description="Jika dimatikan, Control Center akan terbuka dalam mode siaga tanpa menyalakan 4 layanan (Server, Desktop Pet, Game Watcher, Discord Bot) secara otomatis."
+        />
+      </SectionCard>
+
       {/* Auto-Reload .py Watcher */}
       <SectionCard
         title="Developer Auto-Reload (File .py)"

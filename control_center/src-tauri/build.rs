@@ -29,9 +29,27 @@ fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
 fn emit_dist_rerun_directives() {
     let dist_dir = Path::new("../dist");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=tauri.conf.json");
+    println!("cargo:rerun-if-changed=icons/icon.ico");
+    println!("cargo:rerun-if-changed=icons/32x32.png");
+    println!("cargo:rerun-if-changed=icons/128x128.png");
     println!("cargo:rerun-if-changed={}", dist_dir.display());
 
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for asset in [
+        "tauri.conf.json",
+        "icons/icon.ico",
+        "icons/32x32.png",
+        "icons/128x128.png",
+    ] {
+        hash = fnv1a_update(hash, asset.as_bytes());
+        hash = fnv1a_update(hash, b"\0");
+        if let Ok(bytes) = fs::read(asset) {
+            hash = fnv1a_update(hash, &bytes);
+        }
+        hash = fnv1a_update(hash, b"\n");
+    }
+
     if dist_dir.is_dir() {
         let mut dirs = Vec::new();
         let mut files = Vec::new();
@@ -52,7 +70,7 @@ fn emit_dist_rerun_directives() {
     }
 
     // Changing this env fingerprint guarantees rustc re-expands tauri::generate_context!()
-    // whenever any frontend asset in ../dist is added, removed, or modified.
+    // whenever any frontend asset in ../dist or icon/config changes.
     println!("cargo:rustc-env=MOOIE_DIST_FINGERPRINT={:016x}", hash);
 }
 

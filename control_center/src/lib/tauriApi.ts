@@ -104,6 +104,7 @@ let mockSystemFlags: SystemFlags = {
     discord_bot: false,
   },
   pet_runtime: 'tauri',
+  auto_start_on_launch: true,
 };
 
 const mockVoiceStatus: VoiceStatus = {
@@ -534,6 +535,14 @@ export async function setPetRuntime(runtime: PetRuntime): Promise<void> {
     return;
   }
   await invoke('set_pet_runtime', { runtime });
+}
+
+export async function setAutoStartOnLaunch(enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) {
+    mockSystemFlags = { ...mockSystemFlags, auto_start_on_launch: enabled };
+    return;
+  }
+  await invoke('set_auto_start_on_launch', { enabled });
 }
 
 export async function listenServiceStatus(

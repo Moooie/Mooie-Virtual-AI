@@ -10,6 +10,7 @@ import {
   loadConfig,
   restartService,
   saveConfig,
+  setAutoStartOnLaunch,
   setDevWatcherConfig,
   setPetRuntime,
   startAllServices,
@@ -49,6 +50,7 @@ const INITIAL_FLAGS: SystemFlags = {
     discord_bot: false,
   },
   pet_runtime: 'tauri',
+  auto_start_on_launch: true,
 };
 
 export interface AppStore {
@@ -84,6 +86,7 @@ export interface AppStore {
   handleClearLogs: (id: LogServiceId | null) => Promise<void>;
   handleUpdateDevWatcher: (cfg: DevWatcherConfig) => Promise<void>;
   handleUpdatePetRuntime: (rt: PetRuntime) => Promise<void>;
+  handleUpdateAutoStartOnLaunch: (enabled: boolean) => Promise<void>;
 }
 
 export function useAppStore(): AppStore {
@@ -140,7 +143,10 @@ export function useAppStore(): AppStore {
         if (!active) return;
         if (snaps.length > 0) setServices(snaps);
         setLogs(initialLogs.slice(-MAX_LOG_ROWS));
-        setSystemFlags(flags);
+        setSystemFlags({
+          ...flags,
+          auto_start_on_launch: flags.auto_start_on_launch ?? true,
+        });
       } catch (err) {
         if (active) notify(`Gagal inisialisasi status: ${String(err)}`, 'error');
       }
@@ -367,6 +373,24 @@ export function useAppStore(): AppStore {
     [notify],
   );
 
+  const handleUpdateAutoStartOnLaunch = useCallback(
+    async (enabled: boolean) => {
+      try {
+        await setAutoStartOnLaunch(enabled);
+        setSystemFlags((prev) => ({ ...prev, auto_start_on_launch: enabled }));
+        notify(
+          enabled
+            ? 'Auto-Start layanan saat Mooie AI.exe dibuka diaktifkan.'
+            : 'Auto-Start dinonaktifkan. Control Center akan terbuka dalam mode siaga.',
+          'success',
+        );
+      } catch (err) {
+        notify(`Gagal memperbarui pengaturan peluncuran: ${String(err)}`, 'error');
+      }
+    },
+    [notify],
+  );
+
   const runningCount = useMemo(
     () => services.filter((s) => s.status === 'running').length,
     [services],
@@ -425,5 +449,6 @@ export function useAppStore(): AppStore {
     handleClearLogs,
     handleUpdateDevWatcher,
     handleUpdatePetRuntime,
+    handleUpdateAutoStartOnLaunch,
   };
 }

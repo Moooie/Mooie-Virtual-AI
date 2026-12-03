@@ -61,6 +61,7 @@ export interface SystemFlags {
   workspace_root: string;
   dev_watcher: DevWatcherConfig;
   pet_runtime: PetRuntime;
+  auto_start_on_launch: boolean;
 }
 
 export interface NineRouterTestResult {

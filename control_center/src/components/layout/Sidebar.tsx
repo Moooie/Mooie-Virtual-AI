@@ -70,18 +70,17 @@ export function Sidebar({
       {/* Brand header */}
       <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-hairline px-4">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div
-            aria-hidden="true"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-accent-primary/30 bg-accent-primary text-xs font-bold tracking-tight text-surface"
-          >
-            M
-          </div>
+          <img
+            src="./mooie-icon.png"
+            alt="Mooie AI"
+            className="h-7 w-7 shrink-0 rounded-md border border-hairline bg-surface object-cover"
+          />
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold leading-tight tracking-tight text-ink">
-              Mooie Control
+              Mooie AI
             </div>
             <div className="truncate text-[11px] leading-tight text-muted">
-              Studio Supervisor
+              Control Center
             </div>
           </div>
         </div>

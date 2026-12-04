@@ -78,11 +78,12 @@ Jalankan skrip build otomatis dari direktori root proyek:
 .\control_center\build_control_center.bat
 ```
 
-Skrip tersebut menjalankan empat tahapan berurutan:
-1. Pemasangan dependensi frontend (`npm ci` bila `package-lock.json` tersedia, atau `npm install`).
-2. Pemeriksaan tipe dan bundling produksi Vite (`npm run build`).
-3. Kompilasi binary release Rust Tauri v2 (`cargo build --release` pada `control_center\src-tauri`).
-4. Penyalinan `mooie-control-center.exe` menjadi **`Mooie AI.exe`** serta penyalinan `WebView2Loader.dll` ke direktori root proyek.
+Skrip tersebut menjalankan tiga tahapan build beserta penyalinan otomatis ke direktori root:
+1. **`[1/3]` Pemasangan Dependensi Frontend**: Menjalankan `npm ci` bila `package-lock.json` tersedia, atau `npm install`.
+2. **`[2/3]` Build Frontend Vite + TypeScript**: Menjalankan pemeriksaan tipe (`tsc --noEmit`) dan bundling produksi Vite (`vite build`).
+3. **`[3/3]` Kompilasi Release Binary Tauri v2**: Menjalankan `cargo build --release` pada `control_center\src-tauri`, diikuti penyalinan otomatis `mooie-control-center.exe` menjadi **`Mooie AI.exe`** serta penyalinan **`WebView2Loader.dll`** ke direktori root proyek.
+
+Setelah kompilasi selesai, aplikasi dapat dijalankan melalui `.\start_control_center.bat` atau dengan membuka **`Mooie AI.exe`** langsung pada direktori root proyek.
 
 > **Catatan:** Pastikan tidak ada instansi `Mooie AI.exe` yang sedang berjalan (termasuk di System Tray) sebelum menjalankan skrip build agar proses penyalinan file tidak ditolak oleh sistem operasi.
 

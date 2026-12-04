@@ -1,3 +1,15 @@
+<div align="center">
+  <img src="docs/images/banner-studio.png" alt="Mooie Virtual AI — Clean Studio Header" width="100%" />
+</div>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%2064--bit-161614?style=flat-square" alt="Platform Windows" />
+  <img src="https://img.shields.io/badge/Control%20Center-Tauri%20v2%20%2B%20React%2019-C84B31?style=flat-square" alt="Tauri v2 React 19" />
+  <img src="https://img.shields.io/badge/3D%20Avatar-Three.js%20%2B%20VRM%201.0-5F5B53?style=flat-square" alt="Three.js VRM 1.0" />
+  <img src="https://img.shields.io/badge/Backend-Python%203.10%2B-161614?style=flat-square" alt="Python 3.10+" />
+  <img src="https://img.shields.io/badge/Memory-SQLite%20FTS5%20Offline-2E7D4F?style=flat-square" alt="SQLite FTS5" />
+</p>
+
 # Mooie Virtual AI
 
 Mooie Virtual AI adalah platform asisten virtual anime 3D multi-platform untuk Windows yang mengintegrasikan avatar **VRM 1.0** (Three.js dan `@pixiv/three-vrm`), sintesis suara **Text-to-Speech (Fish Audio)**, pengenalan suara **Speech-to-Text (Groq Whisper)**, model bahasa serta visi multi-modal melalui **9router** (kompatibel dengan OpenAI API), dan memori jangka panjang offline berbasis **SQLite FTS5 + Hybrid Search**.
@@ -9,6 +21,7 @@ Seluruh ekosistem layanan dikelola secara terpusat oleh **Mooie Control Center (
 ## Daftar Isi
 
 - [1. Ringkasan Proyek dan Komponen Aplikasi](#1-ringkasan-proyek-dan-komponen-aplikasi)
+  - [Pratinjau Antarmuka](#pratinjau-antarmuka)
 - [2. Alur Kerja dan Arsitektur Mooie](#2-alur-kerja-dan-arsitektur-mooie)
   - [Diagram A: Alur Peluncuran dan Orkestrasi](#diagram-a-alur-peluncuran-dan-orkestrasi)
   - [Diagram B: Alur Pemrosesan Interaksi End-to-End](#diagram-b-alur-pemrosesan-interaksi-end-to-end)
@@ -59,6 +72,13 @@ Arsitektur Mooie Virtual AI terdiri atas satu aplikasi **Control Center** sebaga
 - **YouTube Live Co-Host (`modules/youtube_chat.py`)**: Pembaca obrolan siaran langsung YouTube berbasis `pytchat` dengan arsitektur *Zero-Trust Privilege Separation*, terisolasi penuh dari otomasi Windows dan eksekusi skill, serta dilengkapi penyaring anti-*prompt injection*, spam, dan tautan berbahaya.
 - **Memori Hibrida Offline (`modules/db.py`, `memory.py`, `hybrid_search.py`)**: Penyimpanan SQLite lokal dengan indeks teks penuh FTS5 dan pencarian hibrida TF-IDF offline, dilengkapi ekstraktor fakta asinkron, *Pre-Retention Distiller* ke `long_term_facts`, serta retensi data mentah otomatis 7 hari (`AUTO_DELETE_DAYS`).
 - **Sistem Skill Modular (`skills/`)**: Registri plugin Python yang mencakup backup mingguan terotomatisasi (enkripsi `.env` berbasis Windows DPAPI), otomasi peramban Playwright dengan *privacy guard* dan *killswitch* (`Ctrl+Alt+X`), Coding Agent berbasis sandbox proyek, serta modul Piano Virtual.
+
+### Pratinjau Antarmuka
+
+| Mooie Control Center (`Mooie AI.exe`) | Web Companion 3D & PWA (`index.html`) |
+| :---: | :---: |
+| <img src="docs/images/control-center-preview.png" alt="Mooie Control Center Studio Deck" width="100%" /> | <img src="docs/images/web-companion-preview.png" alt="Mooie Web Companion 3D VRM" width="100%" /> |
+| *Orkestrasi 4 layanan terpadu, Quick Controls Bar, konsol log waktu nyata, dan brankas `.env` dalam tema Warm Studio Paper.* | *Perenderan avatar 3D VRM 1.0 langsung di peramban dengan obrolan waktu nyata, latar dinamis, dan Companion Drawer.* |
 
 ---
 
@@ -537,6 +557,7 @@ Virtual-AI/
 │   ├── local_api.py                # Micro-server HTTP lokal pada 127.0.0.1:8001
 │   └── README.md                   # Dokumentasi teknis Game Watcher dan Local API
 ├── web/                            # Aset frontend Web Companion dan PWA (styles.css, app.js, motion)
+├── docs/images/                    # Aset visual dokumentasi (banner studio dan tangkapan layar UI)
 ├── modules/                        # Inti backend Python (config, db, memory, hybrid_search, llm,
 │                                   # tts, stt, cleaner, expressions, files, automation,
 │                                   # permissions, piano_intent, youtube_chat, game_controller/)

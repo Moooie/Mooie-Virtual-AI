@@ -19,10 +19,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::os::windows::process::CommandExt;
 
 use serde::{Deserialize, Serialize};
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::{AppHandle, Emitter};
 
 use crate::bridge_client;
+use crate::env_store;
 use crate::win_job::JobGuard;
 
 #[cfg(windows)]
@@ -209,6 +210,7 @@ pub struct ProcessManager {
     pet_runtime: Mutex<String>,
     build_in_progress: AtomicBool,
     app_handle: Mutex<Option<AppHandle>>,
+    secret_values: Mutex<Vec<String>>,
 }
 
 /// Walks up from `exe_path.parent()` until a directory containing `server.py` is found.
@@ -311,10 +313,133 @@ fn new_hidden_command(program: &Path) -> Command {
     cmd
 }
 
+fn is_token_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')
+}
+
+fn mask_prefixed_tokens(input: &str, prefix: &str, min_suffix_len: usize) -> String {
+    let bytes = input.as_bytes();
+    let p_bytes = prefix.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let at_boundary = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        if at_boundary && bytes[i..].starts_with(p_bytes) {
+            let suffix_start = i + p_bytes.len();
+            let mut j = suffix_start;
+            while j < bytes.len() && is_token_char(bytes[j]) {
+                j += 1;
+            }
+            if j - suffix_start >= min_suffix_len {
+                out.push_str("[REDACTED]");
+                i = j;
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn mask_bearer_tokens(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let at_boundary = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        if at_boundary
+            && i + 7 <= bytes.len()
+            && bytes[i..i + 6].eq_ignore_ascii_case(b"bearer")
+            && bytes[i + 6].is_ascii_whitespace()
+        {
+            let mut tok_start = i + 6;
+            while tok_start < bytes.len() && bytes[tok_start].is_ascii_whitespace() {
+                tok_start += 1;
+            }
+            let mut tok_end = tok_start;
+            while tok_end < bytes.len()
+                && !bytes[tok_end].is_ascii_whitespace()
+                && !matches!(bytes[tok_end], b'"' | b'\'' | b',' | b')' | b']' | b'}')
+            {
+                tok_end += 1;
+            }
+            if tok_end - tok_start >= 4 {
+                out.push_str(&input[i..tok_start]);
+                out.push_str("[REDACTED]");
+                i = tok_end;
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Redacts exact configured secret values (len >= 8) and common token patterns (`Bearer ...`, `sk-...`, `gsk_...`).
+pub fn redact_secrets(line: &str, secret_values: &[String]) -> String {
+    let mut redacted = line.to_string();
+    for secret in secret_values {
+        if secret.len() >= 8 && redacted.contains(secret.as_str()) {
+            redacted = redacted.replace(secret.as_str(), "[REDACTED]");
+        }
+    }
+    redacted = mask_bearer_tokens(&redacted);
+    redacted = mask_prefixed_tokens(&redacted, "sk-", 8);
+    redacted = mask_prefixed_tokens(&redacted, "gsk_", 8);
+    redacted
+}
+
+fn load_configured_secrets(workspace_root: &Path) -> Vec<String> {
+    let mut secrets = Vec::new();
+    for &key in env_store::SECRET_KEYS {
+        if let Ok(val) = env_store::reveal_secret_from_dir(workspace_root, key) {
+            let trimmed = val.trim();
+            if trimmed.len() >= 8 {
+                secrets.push(trimmed.to_string());
+            }
+        }
+    }
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    secrets.dedup();
+    secrets
+}
+
+#[cfg(windows)]
+fn system32_exe(exe_name: &str) -> PathBuf {
+    let sys_root = std::env::var_os("SystemRoot")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+    PathBuf::from(sys_root).join("System32").join(exe_name)
+}
+
+/// Checks whether a process matches a Python interpreter running the expected Mooie service script.
+pub fn is_mooie_service_process(proc_name: &str, cmd_args: &[String], expected_script: &str) -> bool {
+    let name_lower = proc_name.to_ascii_lowercase();
+    let is_python = matches!(
+        name_lower.as_str(),
+        "python.exe" | "pythonw.exe" | "python" | "python3"
+    );
+    if !is_python {
+        return false;
+    }
+    let expected_lower = expected_script.to_ascii_lowercase();
+    let suffix = format!("/{}", expected_lower);
+    cmd_args.iter().any(|arg| {
+        let norm = arg.replace('\\', "/").to_ascii_lowercase();
+        norm == expected_lower || norm.ends_with(&suffix)
+    })
+}
+
 fn kill_pid_tree(pid: u32) {
     #[cfg(windows)]
     {
-        let mut cmd = Command::new("taskkill");
+        let mut cmd = Command::new(system32_exe("taskkill.exe"));
         cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -328,10 +453,10 @@ fn kill_pid_tree(pid: u32) {
     }
 }
 
-fn kill_stale_port_listeners(port: u16) {
+fn kill_stale_port_listeners(port: u16, expected_script: &str) {
     #[cfg(windows)]
     {
-        let mut cmd = Command::new("netstat");
+        let mut cmd = Command::new(system32_exe("netstat.exe"));
         cmd.args(["-ano"])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -339,21 +464,40 @@ fn kill_stale_port_listeners(port: u16) {
         if let Ok(output) = cmd.output() {
             let stdout = String::from_utf8_lossy(&output.stdout);
             let pids = parse_listening_pids(&stdout, port, std::process::id());
+            if pids.is_empty() {
+                return;
+            }
+            let mut sys = System::new();
+            let refresh_kind = ProcessRefreshKind::nothing()
+                .with_cmd(UpdateKind::Always)
+                .with_exe(UpdateKind::Always);
+            sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind);
+
             for pid in pids {
-                kill_pid_tree(pid);
+                if let Some(proc_info) = sys.process(Pid::from_u32(pid)) {
+                    let proc_name = proc_info.name().to_string_lossy().into_owned();
+                    let cmd_args: Vec<String> = proc_info
+                        .cmd()
+                        .iter()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .collect();
+                    if is_mooie_service_process(&proc_name, &cmd_args, expected_script) {
+                        kill_pid_tree(pid);
+                    }
+                }
             }
         }
     }
     #[cfg(not(windows))]
     {
-        let _ = port;
+        let _ = (port, expected_script);
     }
 }
 
 fn kill_stale_desktop_pet() {
     #[cfg(windows)]
     {
-        let mut cmd = Command::new("taskkill");
+        let mut cmd = Command::new(system32_exe("taskkill.exe"));
         cmd.args(["/F", "/IM", "mooie-desktop-pet.exe"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -418,6 +562,8 @@ impl ProcessManager {
             "tauri".to_string()
         };
 
+        let secret_values = load_configured_secrets(&workspace_root);
+
         Arc::new(Self {
             workspace_root,
             job_guard,
@@ -427,7 +573,24 @@ impl ProcessManager {
             pet_runtime: Mutex::new(normalized_runtime),
             build_in_progress: AtomicBool::new(false),
             app_handle: Mutex::new(None),
+            secret_values: Mutex::new(secret_values),
         })
+    }
+
+    pub fn refresh_redacted_secrets(&self) {
+        let updated = load_configured_secrets(&self.workspace_root);
+        if let Ok(mut guard) = self.secret_values.lock() {
+            *guard = updated;
+        }
+    }
+
+    fn redact_log_line(&self, line: &str) -> String {
+        let secrets = self
+            .secret_values
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        redact_secrets(line, &secrets)
     }
 
     pub fn attach_app_handle(self: &Arc<Self>, handle: AppHandle) {
@@ -513,11 +676,12 @@ impl ProcessManager {
     }
 
     pub fn push_log(&self, service: &str, stream: &str, line: String) {
-        let level = classify_log_level(&line).to_string();
+        let safe_line = self.redact_log_line(&line);
+        let level = classify_log_level(&safe_line).to_string();
         let entry = LogEntry {
             service: service.to_string(),
             stream: stream.to_string(),
-            line,
+            line: safe_line,
             ts_ms: now_ms(),
             level,
         };
@@ -608,8 +772,8 @@ impl ProcessManager {
 
         // Pre-start cleanup of stale listeners / desktop pet instances
         match id {
-            ServiceId::Server => kill_stale_port_listeners(8000),
-            ServiceId::GameWatcher => kill_stale_port_listeners(8001),
+            ServiceId::Server => kill_stale_port_listeners(8000, "server.py"),
+            ServiceId::GameWatcher => kill_stale_port_listeners(8001, "game_watcher.py"),
             ServiceId::DesktopPet => kill_stale_desktop_pet(),
             ServiceId::DiscordBot => {}
         }
@@ -958,49 +1122,13 @@ impl ProcessManager {
         Ok(())
     }
 
-    /// Runs `desktop_pet\build_tauri.bat` and streams stdout/stderr as service `"build"`.
-    pub fn rebuild_desktop_pet(self: &Arc<Self>) -> Result<(), String> {
-        if self
-            .build_in_progress
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            return Err("Rebuild Desktop Pet sedang berlangsung.".to_string());
-        }
-
-        struct BuildReset<'a>(&'a AtomicBool);
-        impl<'a> Drop for BuildReset<'a> {
-            fn drop(&mut self) {
-                self.0.store(false, Ordering::SeqCst);
-            }
-        }
-        let _guard = BuildReset(&self.build_in_progress);
-
-        let bat_path = self
-            .workspace_root
-            .join("desktop_pet")
-            .join("build_tauri.bat");
-        if !bat_path.is_file() {
-            let msg = format!("Skrip build tidak ditemukan: {}", bat_path.display());
-            self.push_log("build", "stderr", msg.clone());
-            return Err(msg);
-        }
-
-        self.push_log(
-            "build",
-            "stdout",
-            "[Build] Memulai rebuild Desktop Pet Tauri v2...".to_string(),
-        );
-
-        let mut cmd = new_hidden_command(Path::new("cmd.exe"));
-        cmd.args(["/C", &bat_path.to_string_lossy()])
-            .current_dir(&self.workspace_root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
+    fn run_build_command(
+        self: &Arc<Self>,
+        mut cmd: Command,
+        step_label: &str,
+    ) -> Result<(), String> {
         let mut child = cmd.spawn().map_err(|e| {
-            let msg = format!("[Build] Gagal menjalankan build_tauri.bat: {}", e);
+            let msg = format!("[Build] Gagal menjalankan {}: {}", step_label, e);
             self.push_log("build", "stderr", msg.clone());
             msg
         })?;
@@ -1021,7 +1149,9 @@ impl ProcessManager {
             thread::spawn(move || stream_pipe_lines(pipe, mgr, "build".to_string(), "stderr"))
         });
 
-        let status = child.wait().map_err(|e| format!("Gagal menunggu proses build: {}", e))?;
+        let status = child
+            .wait()
+            .map_err(|e| format!("[Build] Gagal menunggu {}: {}", step_label, e))?;
         if let Some(h) = out_handle {
             let _ = h.join();
         }
@@ -1030,18 +1160,133 @@ impl ProcessManager {
         }
 
         if status.success() {
-            self.push_log(
-                "build",
-                "stdout",
-                "[Build] Rebuild Desktop Pet Tauri v2 selesai dengan sukses.".to_string(),
-            );
             Ok(())
         } else {
             let code = status.code().unwrap_or(-1);
-            let msg = format!("[Build] Rebuild Desktop Pet gagal (exit code: {}).", code);
+            let msg = format!("[Build] {} gagal (exit code: {}).", step_label, code);
             self.push_log("build", "stderr", msg.clone());
             Err(msg)
         }
+    }
+
+    /// Rebuilds the Desktop Pet Tauri v2 binary directly via Python (`sync_tauri_ui.py`)
+    /// and `cargo build --release` without invoking `cmd.exe /C`.
+    pub fn rebuild_desktop_pet(self: &Arc<Self>) -> Result<(), String> {
+        if self
+            .build_in_progress
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err("Rebuild Desktop Pet sedang berlangsung.".to_string());
+        }
+
+        struct BuildReset<'a>(&'a AtomicBool);
+        impl<'a> Drop for BuildReset<'a> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _guard = BuildReset(&self.build_in_progress);
+
+        let sync_script = self
+            .workspace_root
+            .join("desktop_pet")
+            .join("sync_tauri_ui.py");
+        if !sync_script.is_file() {
+            let msg = format!("Skrip sync UI tidak ditemukan: {}", sync_script.display());
+            self.push_log("build", "stderr", msg.clone());
+            return Err(msg);
+        }
+
+        let tauri_dir = self.workspace_root.join("desktop_pet").join("src-tauri");
+        if !tauri_dir.join("Cargo.toml").is_file() {
+            let msg = format!("Cargo.toml Desktop Pet tidak ditemukan di {}", tauri_dir.display());
+            self.push_log("build", "stderr", msg.clone());
+            return Err(msg);
+        }
+
+        self.push_log(
+            "build",
+            "stdout",
+            "[Build] [1/2] Sinkronisasi aset UI ke desktop_pet/src-tauri/ui_dist...".to_string(),
+        );
+
+        let python_exe = self.resolve_python_exe();
+        let mut sync_cmd = new_hidden_command(&python_exe);
+        sync_cmd
+            .arg(&sync_script)
+            .current_dir(&self.workspace_root)
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONUNBUFFERED", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        self.run_build_command(sync_cmd, "sync_tauri_ui.py")?;
+
+        let cargo_home = self.workspace_root.join(".cargo_cache");
+        let cargo_tmp = cargo_home.join("tmp");
+        std::fs::create_dir_all(&cargo_tmp).map_err(|e| {
+            let msg = format!("[Build] Gagal membuat direktori cache Cargo: {}", e);
+            self.push_log("build", "stderr", msg.clone());
+            msg
+        })?;
+
+        let user_profile = std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let cargo_bin_dir = user_profile.join(".cargo").join("bin");
+        let cargo_exe = {
+            let candidate = cargo_bin_dir.join("cargo.exe");
+            if candidate.is_file() {
+                candidate
+            } else {
+                PathBuf::from("cargo")
+            }
+        };
+
+        let sys_root = std::env::var_os("SystemRoot")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let mut path_entries: Vec<PathBuf> = vec![
+            PathBuf::from(r"C:\TDM-GCC-64\bin"),
+            cargo_bin_dir,
+            sys_root.join("System32"),
+            sys_root,
+        ];
+        if let Some(existing_path) = std::env::var_os("PATH") {
+            path_entries.extend(std::env::split_paths(&existing_path));
+        }
+        let joined_path = std::env::join_paths(path_entries)
+            .unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default());
+
+        self.push_log(
+            "build",
+            "stdout",
+            "[Build] [2/2] Compile release binary Desktop Pet Tauri v2 (cargo build --release)..."
+                .to_string(),
+        );
+
+        let mut cargo_cmd = new_hidden_command(&cargo_exe);
+        cargo_cmd
+            .args(["build", "--release"])
+            .current_dir(&tauri_dir)
+            .env("CARGO_HOME", &cargo_home)
+            .env("TEMP", &cargo_tmp)
+            .env("TMP", &cargo_tmp)
+            .env("PATH", joined_path)
+            .env("RUSTFLAGS", "-C link-self-contained=yes")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        self.run_build_command(cargo_cmd, "cargo build --release")?;
+
+        self.push_log(
+            "build",
+            "stdout",
+            "[Build] Rebuild Desktop Pet Tauri v2 selesai dengan sukses.".to_string(),
+        );
+        Ok(())
     }
 
     fn start_metrics_loop(self: &Arc<Self>) {
@@ -1201,5 +1446,61 @@ mod tests {
         let fake_root_exe = root.join("Mooie AI.exe");
         let resolved = resolve_workspace_root_from_exe(&fake_root_exe);
         assert_eq!(resolved.as_deref(), Some(root.as_path()));
+    }
+
+    #[test]
+    fn identifies_mooie_python_processes_strictly() {
+        assert!(is_mooie_service_process(
+            "python.exe",
+            &[
+                r"c:\workspace\mooie\.venv\Scripts\python.exe".to_string(),
+                "server.py".to_string()
+            ],
+            "server.py"
+        ));
+        assert!(is_mooie_service_process(
+            "python.exe",
+            &[
+                r"c:\workspace\mooie\.venv\Scripts\python.exe".to_string(),
+                r"game_watcher\game_watcher.py".to_string()
+            ],
+            "game_watcher.py"
+        ));
+        // Unrelated processes listening on 8000/8001 must NEVER match
+        assert!(!is_mooie_service_process(
+            "node.exe",
+            &["node".to_string(), "server.py".to_string()],
+            "server.py"
+        ));
+        assert!(!is_mooie_service_process(
+            "python.exe",
+            &["python.exe".to_string(), "other_app.py".to_string()],
+            "server.py"
+        ));
+    }
+
+    #[test]
+    fn redacts_configured_secrets_and_token_patterns() {
+        let configured = vec![
+            "super_secret_key_999".to_string(),
+            "short".to_string(), // < 8 chars ignored
+        ];
+        assert_eq!(
+            redact_secrets("Auth failed for super_secret_key_999 ok", &configured),
+            "Auth failed for [REDACTED] ok"
+        );
+        assert_eq!(
+            redact_secrets("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abc", &configured),
+            "Authorization: Bearer [REDACTED]"
+        );
+        assert_eq!(
+            redact_secrets("key=sk-proj1234567890 and gsk_abcdef12345678", &configured),
+            "key=[REDACTED] and [REDACTED]"
+        );
+        // Non-tokens and short values should not be mangled
+        assert_eq!(
+            redact_secrets("disk-check-12345678 short value ok", &configured),
+            "disk-check-12345678 short value ok"
+        );
     }
 }

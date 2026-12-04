@@ -502,7 +502,7 @@ class TestGerbangPitaSuaraSegmen(unittest.TestCase):
 class TestVoiceStatusEndpoint(unittest.TestCase):
     """Endpoint indikator privasi mengembalikan JSON dengan CORS untuk Desktop Pet."""
 
-    def _call(self, payload):
+    def _call(self, payload, matched_origin=None):
         import io as _io
 
         class FakeHandler:
@@ -510,6 +510,7 @@ class TestVoiceStatusEndpoint(unittest.TestCase):
                 self.headers = []
                 self.status = None
                 self.wfile = _io.BytesIO()
+                self._matched_cors_origin = matched_origin
 
             def send_response(self, code):
                 self.status = code
@@ -525,15 +526,48 @@ class TestVoiceStatusEndpoint(unittest.TestCase):
         return fake
 
     def test_json_payload_and_cors(self):
+        import io as _io
         import json as _json
 
+        # 1. Tanpa Origin: tidak ada wildcard '*', Vary: Origin terpasang
         fake = self._call({"mic_muted": True, "listening": False, "speaking": False})
         body = _json.loads(fake.wfile.getvalue().decode("utf-8"))
         self.assertEqual(fake.status, 200)
         self.assertTrue(body["mic_muted"])
         headers = dict(fake.headers)
-        self.assertEqual(headers.get("Access-Control-Allow-Origin"), "*")
+        self.assertIsNone(headers.get("Access-Control-Allow-Origin"))
+        self.assertEqual(headers.get("Vary"), "Origin")
         self.assertEqual(headers.get("Content-Type"), "application/json")
+
+        # 2. Origin Tauri yang diizinkan direfleksikan secara ketat + Vary: Origin
+        allowed_h = gw.GameWatcherLocalHandler.__new__(gw.GameWatcherLocalHandler)
+        allowed_h.path = "/api/voice_status"
+        allowed_h.headers = {"Host": "127.0.0.1:8001", "Origin": "http://tauri.localhost"}
+        allowed_h.wfile = _io.BytesIO()
+        allowed_resp_headers = []
+        allowed_status = {}
+        allowed_h.send_response = lambda code: allowed_status.__setitem__("code", code)
+        allowed_h.send_header = lambda k, v: allowed_resp_headers.append((k, v))
+        allowed_h.end_headers = lambda: None
+        gw.GameWatcherLocalHandler.do_GET(allowed_h)
+        self.assertEqual(allowed_status.get("code"), 200)
+        allowed_hdrs = dict(allowed_resp_headers)
+        self.assertEqual(allowed_hdrs.get("Access-Control-Allow-Origin"), "http://tauri.localhost")
+        self.assertEqual(allowed_hdrs.get("Vary"), "Origin")
+
+        # 3. Origin tidak dikenal ditolak 403 tanpa header ACAO
+        evil_h = gw.GameWatcherLocalHandler.__new__(gw.GameWatcherLocalHandler)
+        evil_h.path = "/api/voice_status"
+        evil_h.headers = {"Host": "127.0.0.1:8001", "Origin": "https://evil.example"}
+        evil_h.wfile = _io.BytesIO()
+        evil_resp_headers = []
+        evil_status = {}
+        evil_h.send_response = lambda code: evil_status.__setitem__("code", code)
+        evil_h.send_header = lambda k, v: evil_resp_headers.append((k, v))
+        evil_h.end_headers = lambda: None
+        gw.GameWatcherLocalHandler.do_GET(evil_h)
+        self.assertEqual(evil_status.get("code"), 403)
+        self.assertIsNone(dict(evil_resp_headers).get("Access-Control-Allow-Origin"))
 
 
 class TestPlaybackStateTeardown(unittest.TestCase):

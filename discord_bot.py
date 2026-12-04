@@ -15,6 +15,7 @@ import base64
 import io
 import os
 import re
+import secrets
 import tempfile
 import time
 from typing import Dict, List, Optional
@@ -34,16 +35,15 @@ import imageio_ffmpeg
 logging.getLogger("discord.ext.voice_recv.reader").setLevel(logging.WARNING)
 
 from modules.automation import (
+    create_styled_summary_docx,
     detect_composite_save_intent,
-    save_and_open_notepad,
-    save_and_open_word,
     detect_summary_document_request,
     generate_summary_download_file,
 )
 from modules.cleaner import prepare_voice_text, extract_motion_tag, clean_for_display
 from modules.expressions import detect_expression
 from modules.config import DISCORD_BOT_TOKEN, LLM_MODEL, AUTO_DELETE_DAYS
-from modules.db import set_session_state, get_session_state, cleanup_old_database_data
+from modules.db import STORAGE_SUBDIRS, set_session_state, get_session_state, cleanup_old_database_data
 from modules.files import (
     detect_file_info,
     extract_file_content,
@@ -217,6 +217,54 @@ async def generate_voice_file(text: str, motion_tag: str = "talk") -> Optional[d
     return None
 
 
+# Batas ukuran lampiran Discord (15 MB)
+MAX_DISCORD_ATTACHMENT_BYTES = 15 * 1024 * 1024
+
+
+def _parse_discord_id_set(env_name: str) -> set:
+    """Parse daftar ID Discord dipisah koma dari environment variable."""
+    raw = os.getenv(env_name, "") or ""
+    ids = set()
+    for part in raw.split(","):
+        tok = part.strip()
+        if tok.isdigit():
+            ids.add(int(tok))
+    return ids
+
+
+def _is_guild_allowed(guild_id: Optional[int]) -> bool:
+    """Jika DISCORD_ALLOWED_GUILD_IDS diisi, hanya izinkan guild dalam daftar tersebut."""
+    allowed = _parse_discord_id_set("DISCORD_ALLOWED_GUILD_IDS")
+    if not allowed:
+        return True
+    return guild_id is not None and int(guild_id) in allowed
+
+
+def _is_owner_allowed(user_id: Optional[int]) -> bool:
+    """Jika DISCORD_OWNER_IDS diisi, hanya izinkan owner untuk aksi sensitif/DM."""
+    owners = _parse_discord_id_set("DISCORD_OWNER_IDS")
+    if not owners:
+        return True
+    return user_id is not None and int(user_id) in owners
+
+
+def _is_discord_request_authorized(
+    user_id: Optional[int],
+    guild_id: Optional[int],
+    require_owner: bool = False,
+) -> bool:
+    """Validasi otorisasi berbasis DISCORD_ALLOWED_GUILD_IDS & DISCORD_OWNER_IDS (opsional, backward-compatible)."""
+    if guild_id is not None:
+        if not _is_guild_allowed(guild_id):
+            return False
+    else:
+        if not _is_owner_allowed(user_id):
+            return False
+    if require_owner and not _is_owner_allowed(user_id):
+        return False
+    return True
+
+
 async def _process_discord_attachment(
     attachment: discord.Attachment,
     prompt_text: str,
@@ -224,9 +272,18 @@ async def _process_discord_attachment(
     user_id: str,
     user_name: str,
 ) -> str:
-    """Membaca lampiran Discord (gambar/dokumen/kode), menyimpannya ke memori, lalu mengembalikan balasan AI."""
+    """Membaca lampiran Discord (gambar/dokumen/kode) dengan batas 15 MB dan isolasi platform."""
     try:
+        reported_size = getattr(attachment, "size", None)
+        if isinstance(reported_size, int) and reported_size > MAX_DISCORD_ATTACHMENT_BYTES:
+            limit_mb = MAX_DISCORD_ATTACHMENT_BYTES // (1024 * 1024)
+            return f"Maaf ya, berkas '{attachment.filename}' terlalu besar (batas maksimal {limit_mb} MB)."
+
         file_bytes = await attachment.read()
+        if len(file_bytes) > MAX_DISCORD_ATTACHMENT_BYTES:
+            limit_mb = MAX_DISCORD_ATTACHMENT_BYTES // (1024 * 1024)
+            return f"Maaf ya, berkas '{attachment.filename}' melebihi batas ukuran aman ({limit_mb} MB)."
+
         file_info = detect_file_info(attachment.filename, attachment.content_type or "")
         saved_path = save_uploaded_file(
             attachment.filename,
@@ -286,8 +343,9 @@ async def _process_discord_attachment(
             file_info["description"],
             ai_reply,
             extracted_text=extracted_for_memory,
+            platform="discord",
         )
-        refresh_system_prompt(session_id)
+        refresh_system_prompt(session_id, platform="discord")
         set_session_state(session_id, "last_summary_text", ai_reply)
         set_session_state(session_id, "last_summary_source", attachment.filename)
         return ai_reply
@@ -302,7 +360,7 @@ async def _process_discord_text_query(
     user_id: str,
     user_name: str,
 ):
-    """Memproses pesan teks Discord termasuk pembuatan ringkasan .docx dan intent simpan Word/Notepad."""
+    """Memproses pesan teks Discord termasuk pembuatan ringkasan .docx dan lampiran dokumen aman (tanpa eksekusi aplikasi host)."""
     doc_file_to_send = None
     last_summary = get_session_state(session_id, "last_summary_text")
     if last_summary and detect_summary_document_request(prompt_text.lower()):
@@ -331,16 +389,28 @@ async def _process_discord_text_query(
     save_target = detect_composite_save_intent(prompt_text.lower())
     if save_target == "word":
         try:
-            await asyncio.to_thread(save_and_open_word, "dokumen_waifu.docx", ai_reply)
-            ai_reply += "\n\n📄 *(Jadwal/dokumen ini juga sudah otomatis aku susun dan buka di Microsoft Word)*"
+            docs_dir = STORAGE_SUBDIRS.get("documents", os.path.join("storage", "documents"))
+            os.makedirs(docs_dir, exist_ok=True)
+            out_name = f"{int(time.time())}_{secrets.token_hex(8)}_discord_dokumen.docx"
+            out_path = os.path.join(docs_dir, out_name)
+            await asyncio.to_thread(
+                create_styled_summary_docx,
+                "Dokumen Mooie",
+                clean_for_display(ai_reply),
+                "Obrolan Discord",
+                out_path,
+            )
+            doc_file_to_send = discord.File(out_path, filename="dokumen_mooie.docx")
+            ai_reply += "\n\n📄 *(Dokumen Word ini sudah aku lampirkan langsung di chat ya!)*"
         except Exception as e:
-            print(f"Gagal simpan word: {e}")
+            print(f"Gagal membuat lampiran word Discord: {e}")
     elif save_target == "notepad":
         try:
-            await asyncio.to_thread(save_and_open_notepad, "catatan_waifu.txt", ai_reply)
-            ai_reply += "\n\n📝 *(Catatan ini juga sudah otomatis aku buatkan dan buka di Notepad)*"
+            txt_bytes = clean_for_display(ai_reply).encode("utf-8")
+            doc_file_to_send = discord.File(io.BytesIO(txt_bytes), filename="catatan_mooie.txt")
+            ai_reply += "\n\n📝 *(Catatan teks ini sudah aku lampirkan langsung di chat ya!)*"
         except Exception as e:
-            print(f"Gagal simpan notepad: {e}")
+            print(f"Gagal membuat lampiran teks Discord: {e}")
 
     return ai_reply, doc_file_to_send
 
@@ -639,6 +709,10 @@ async def on_message(message: discord.Message):
     if message.author.bot:
         return
 
+    guild_id = message.guild.id if message.guild else None
+    if not _is_discord_request_authorized(message.author.id, guild_id):
+        return
+
     # Proses command berawalan ! (seperti !join, !leave, dll)
     if message.content.startswith("!"):
         await bot.process_commands(message)
@@ -657,6 +731,9 @@ async def on_message(message: discord.Message):
     if clean_lower in ["/join", "!join", "join", "masuk", "masuk vc", "masuk voice", "join vc", "join voice"] or (
         is_mentioned and re.search(r"\b(join|masuk vc|masuk voice|ikut ngobrol|masuk room)\b", clean_lower)
     ):
+        if not _is_discord_request_authorized(message.author.id, guild_id, require_owner=True):
+            await message.reply("Maaf ya, perintah Voice Channel ini dibatasi untuk pemilik bot.")
+            return
         member = message.author if isinstance(message.author, discord.Member) else (
             message.guild.get_member(message.author.id) if message.guild else None
         )
@@ -670,12 +747,18 @@ async def on_message(message: discord.Message):
     if clean_lower in ["/leave", "!leave", "leave", "keluar", "keluar vc", "keluar voice", "leave vc", "dc", "disconnect"] or (
         is_mentioned and re.search(r"\b(leave|keluar vc|keluar voice|pamit|disconnect)\b", clean_lower)
     ):
+        if not _is_discord_request_authorized(message.author.id, guild_id, require_owner=True):
+            await message.reply("Maaf ya, perintah Voice Channel ini dibatasi untuk pemilik bot.")
+            return
         await handle_leave_request(message.guild, message.channel)
         return
 
     # 3. Deteksi perintah RESET
     if clean_lower in ["/reset", "!reset", "reset"]:
-        reset_conversation(f"discord_{message.channel.id}")
+        if not _is_discord_request_authorized(message.author.id, guild_id, require_owner=True):
+            await message.reply("Maaf ya, perintah reset dibatasi untuk pemilik bot.")
+            return
+        reset_conversation(f"discord_{message.channel.id}", platform="discord")
         await message.reply("Memori percakapan obrolan sudah direset ke awal")
         return
 
@@ -684,8 +767,8 @@ async def on_message(message: discord.Message):
         await send_help_message(message.channel)
         return
 
-    # 5. Obrolan biasa / pemrosesan berkas
-    if is_mentioned or is_dm or is_ai_channel or message.attachments:
+    # 5. Obrolan biasa / pemrosesan berkas (HANYA jika bot disebut, di DM, atau di channel AI khusus)
+    if is_mentioned or is_dm or is_ai_channel:
         await process_text_message(message, clean_content)
 
 
@@ -695,6 +778,10 @@ async def on_message(message: discord.Message):
 @bot.command(name="join", aliases=["masuk", "j"])
 async def join_cmd(ctx: commands.Context):
     """Menghubungkan bot ke Voice Channel tempat pengguna berada."""
+    guild_id = ctx.guild.id if ctx.guild else None
+    if not _is_discord_request_authorized(ctx.author.id, guild_id, require_owner=True):
+        await ctx.reply("Maaf ya, perintah Voice Channel ini dibatasi untuk pemilik bot.")
+        return
     member = ctx.author if isinstance(ctx.author, discord.Member) else (
         ctx.guild.get_member(ctx.author.id) if ctx.guild else None
     )
@@ -707,19 +794,30 @@ async def join_cmd(ctx: commands.Context):
 @bot.command(name="leave", aliases=["keluar", "dc"])
 async def leave_cmd(ctx: commands.Context):
     """Mengeluarkan bot dari Voice Channel."""
+    guild_id = ctx.guild.id if ctx.guild else None
+    if not _is_discord_request_authorized(ctx.author.id, guild_id, require_owner=True):
+        await ctx.reply("Maaf ya, perintah Voice Channel ini dibatasi untuk pemilik bot.")
+        return
     await handle_leave_request(ctx.guild, ctx.channel)
 
 
 @bot.command(name="reset")
 async def reset_cmd(ctx: commands.Context):
     """Mereset riwayat ingatan percakapan bot."""
-    reset_conversation(f"discord_{ctx.channel.id}")
+    guild_id = ctx.guild.id if ctx.guild else None
+    if not _is_discord_request_authorized(ctx.author.id, guild_id, require_owner=True):
+        await ctx.reply("Maaf ya, perintah reset dibatasi untuk pemilik bot.")
+        return
+    reset_conversation(f"discord_{ctx.channel.id}", platform="discord")
     await ctx.reply(" Memori percakapan obrolan sudah direset ke awal")
 
 
 @bot.command(name="help")
 async def help_cmd(ctx: commands.Context):
     """Menampilkan panduan penggunaan bot Mooie."""
+    guild_id = ctx.guild.id if ctx.guild else None
+    if not _is_discord_request_authorized(ctx.author.id, guild_id):
+        return
     await send_help_message(ctx.channel)
 
 
@@ -728,6 +826,10 @@ async def help_cmd(ctx: commands.Context):
 # -------------------------------------------------------------
 @bot.tree.command(name="join", description="Ajak Mooie bergabung ke Voice Channel Anda.")
 async def slash_join(interaction: discord.Interaction):
+    guild_id = interaction.guild.id if interaction.guild else None
+    if not _is_discord_request_authorized(interaction.user.id, guild_id, require_owner=True):
+        await interaction.response.send_message("Akses ditolak: perintah dibatasi untuk pemilik/server yang diizinkan.", ephemeral=True)
+        return
     member = interaction.guild.get_member(interaction.user.id) if interaction.guild else None
     if not member:
         await interaction.response.send_message("Perintah ini hanya berlaku di server!", ephemeral=True)
@@ -739,14 +841,22 @@ async def slash_join(interaction: discord.Interaction):
 
 @bot.tree.command(name="leave", description="Keluarkan Mooie dari Voice Channel.")
 async def slash_leave(interaction: discord.Interaction):
+    guild_id = interaction.guild.id if interaction.guild else None
+    if not _is_discord_request_authorized(interaction.user.id, guild_id, require_owner=True):
+        await interaction.response.send_message("Akses ditolak: perintah dibatasi untuk pemilik/server yang diizinkan.", ephemeral=True)
+        return
     await interaction.response.defer()
     await handle_leave_request(interaction.guild, interaction.channel, interaction=interaction)
 
 
 @bot.tree.command(name="reset", description="Reset memori percakapan Mooie.")
 async def slash_reset(interaction: discord.Interaction):
+    guild_id = interaction.guild.id if interaction.guild else None
+    if not _is_discord_request_authorized(interaction.user.id, guild_id, require_owner=True):
+        await interaction.response.send_message("Akses ditolak: perintah dibatasi untuk pemilik/server yang diizinkan.", ephemeral=True)
+        return
     ch_id = interaction.channel.id if interaction.channel else "default"
-    reset_conversation(f"discord_{ch_id}")
+    reset_conversation(f"discord_{ch_id}", platform="discord")
     await interaction.response.send_message(" Memori percakapan sudah direset ke awal")
 
 

@@ -73,7 +73,7 @@ class CodingSkill(SkillBase):
             return SkillResult(success=True, message=f"Ditemukan {len(data)} proyek.", data={"projects": data})
 
         # Inisialisasi agent untuk proyek
-        agent = CodingAgent(project_name=project_name, language=language)
+        agent = CodingAgent(project_name=project_name, language=language, root_dir=self.workspace_root)
 
         # 3. List files dalam project
         if act == "list_files":
@@ -102,7 +102,7 @@ class CodingSkill(SkillBase):
         if act == "apply":
             staged_files = kwargs.get("staged_files", [])
             approve_risky = bool(kwargs.get("approve_risky", False))
-            if not staged_files:
+            if not isinstance(staged_files, list) or not staged_files:
                 return SkillResult(success=False, error="Tidak ada file yang distage untuk diapply.")
             apply_res = agent.apply_plan(staged_files, approve_risky=approve_risky)
             if not apply_res.get("success"):

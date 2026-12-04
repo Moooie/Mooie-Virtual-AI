@@ -59,6 +59,13 @@ MEMORY_KEEP_FILES = 30
 MEMORY_KEEP_FACTS = 200
 JOURNAL_LOOKBACK_DAYS = 30
 
+# Allowlist eksplisit platform privat milik pengguna utama PC (fail-closed untuk platform publik)
+_PRIVATE_PLATFORMS = {"web", "desktop", "game_watcher"}
+
+
+def _is_private_platform(platform: Optional[str]) -> bool:
+    return str(platform or "").strip().lower() in _PRIVATE_PLATFORMS
+
 
 def _read_cache_file() -> dict:
     """Membaca memory_cache.json mentah (tanpa menyentuh database)."""
@@ -357,7 +364,10 @@ def build_system_prompt_with_memory(
     nama_hari = hari_map[now.tm_wday]
     tanggal = time.strftime("%d %B %Y")
 
-    if platform == "discord":
+    is_private = _is_private_platform(platform)
+    platform_norm = str(platform or "").strip().lower()
+
+    if platform_norm == "discord":
         # Konteks Komunitas Discord (Menjaga Privasi & Batasan Kepribadian PC)
         prompt += (
             f"\n\n--- Konteks Platform Discord (Server / Voice Channel) ---\n"
@@ -365,6 +375,15 @@ def build_system_prompt_with_memory(
             f"- Peranmu di Discord: Rekan co-host dan sahabat komunitas Discord yang ramah, seru, ceria, dan cerdas.\n"
             f"- JAGA PRIVASI PENGGUNA UTAMA: Kamu TIDAK BOLEH membocorkan data pribadi, file privat, memori rahasia, atau curhat balik milik pengguna utama PC kepada anggota Discord!\n"
             f"- Berbicaralah santai maksimal 1-3 kalimat yang mengalir alami dan relevan dengan chat/topik obrolan server.\n"
+            f"- DILARANG spam jam/istirahat dan DILARANG respon robotik seperti 'Baik ✨'.\n"
+        )
+    elif not is_private:
+        # Konteks Platform Publik (misal YouTube Live Chat) — Terisolasi Penuh dari Data Pribadi PC
+        prompt += (
+            f"\n\n--- Konteks Platform Publik ({platform_norm or 'public'}) ---\n"
+            f"- Waktu sekarang: {nama_hari}, {tanggal}, pukul {time.strftime('%H:%M')} ({waktu}).\n"
+            f"- Peranmu: Rekan co-host livestream / obrolan publik yang ramah, ceria, dan santai.\n"
+            f"- JAGA PRIVASI PENGGUNA UTAMA: Kamu TIDAK BOLEH membocorkan nama asli, data pribadi, file privat, riwayat obrolan pribadi, jurnal, atau curhat balik milik pengguna utama PC kepada penonton publik!\n"
             f"- DILARANG spam jam/istirahat dan DILARANG respon robotik seperti 'Baik ✨'.\n"
         )
     else:
@@ -393,8 +412,8 @@ def build_system_prompt_with_memory(
                 "Panggillah HANYA dengan sebutan 'kamu' secara hangat, manis, dan akrab.\n"
             )
 
-    # 1. Ingatan berkas & pencarian FTS5 (HANYA untuk PC / jika bukan discord)
-    if platform != "discord":
+    # 1. Ingatan berkas & pencarian FTS5 (HANYA untuk platform privat PC)
+    if is_private:
         recent_files = get_recent_files_memory(limit=8)
         matched_files = []
         if user_query and len(user_query.strip()) >= 2:
@@ -425,8 +444,14 @@ def build_system_prompt_with_memory(
     # 2. Pencarian ingatan obrolan masa lalu di chat.db terkait topik query (Terisolasi per platform/session)
     if user_query and len(user_query.strip()) >= 3:
         try:
-            target_session = session_id if platform == "discord" else None
-            past_chat_matches = search_chat_messages(user_query, session_id=target_session, limit=4)
+            if is_private:
+                past_chat_matches = search_chat_messages(
+                    user_query, session_id=None, limit=4, exclude_public=True
+                )
+            elif session_id:
+                past_chat_matches = search_chat_messages(user_query, session_id=session_id, limit=4)
+            else:
+                past_chat_matches = []
             if past_chat_matches:
                 prompt += "\n--- Catatan Obrolan Sebelumnya yang Relevan dengan Topik Ini ---\n"
                 for cm in past_chat_matches:
@@ -437,7 +462,7 @@ def build_system_prompt_with_memory(
             print(f"Chat memory recall error: {e}")
 
     # 3. Topik Percakapan Nyata & Tingkat Kedalaman (HANYA untuk Pengguna Utama PC)
-    if platform != "discord":
+    if is_private:
         try:
             bootstrap_historical_memories()
             top_topics = get_top_preferences(limit=6)
@@ -497,7 +522,7 @@ def build_system_prompt_with_memory(
             print(f"Fact recall error: {e}")
 
     # 4. Hal yang Mengganjal di Hati (Curhat Balik) (HANYA untuk Pengguna Utama PC)
-    if platform != "discord":
+    if is_private:
         try:
             pending_tensions = get_pending_tensions(limit=2)
             if pending_tensions:
@@ -522,8 +547,9 @@ def add_file_memory(
     full_response: str,
     file_id: Optional[int] = None,
     extracted_text: str = "",
+    platform: str = "web",
 ):
-    """Mencatat berkas ke memori files.db (dan memory_cache.json)."""
+    """Mencatat berkas ke memori files.db (dan memory_cache.json khusus platform privat PC)."""
     # Bersihkan markdown untuk ringkasan memori
     clean_summary = re.sub(r"```[\s\S]*?```", "", full_response)
     clean_summary = re.sub(r"[*_#`]", "", clean_summary)
@@ -545,18 +571,19 @@ def add_file_memory(
         except Exception as e:
             print(f"Lookup file_id error: {e}")
 
-    # Sinkronisasi ke memory_cache.json
-    cache = load_memory_cache()
-    files = [f for f in cache.get("files", []) if f.get("name") != file_name]
-    files.append({
-        "name": file_name,
-        "category": category,
-        "summary": clean_summary,
-        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
-    })
-    cache["files"] = files[-30:]
-    save_memory_cache(cache)
-    print(f"[Memory] Berkas '{file_name}' dicatat ke database files.db & cache.")
+    # Sinkronisasi ke memory_cache.json HANYA untuk berkas dari platform privat PC
+    if _is_private_platform(platform):
+        cache = load_memory_cache()
+        files = [f for f in cache.get("files", []) if f.get("name") != file_name]
+        files.append({
+            "name": file_name,
+            "category": category,
+            "summary": clean_summary,
+            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        })
+        cache["files"] = files[-30:]
+        save_memory_cache(cache)
+    print(f"[Memory] Berkas '{file_name}' dicatat ke database files.db (platform={platform}).")
 
 
 def clear_cache():
@@ -932,7 +959,7 @@ def _heuristic_distill_messages(messages: List[Dict[str, Any]]) -> List[Dict[str
             continue
         platform = str(msg.get("platform") or "web").lower()
         sess = str(msg.get("session_id") or "")
-        if platform == "discord" or sess.startswith("discord_"):
+        if not _is_private_platform(platform) or sess.startswith(("discord_", "youtube_")):
             continue
 
         raw = _strip_tags_clean(str(msg.get("content") or ""))
@@ -1001,8 +1028,8 @@ def distill_messages_to_long_term_facts(
 
     pc_messages = [
         m for m in messages
-        if str(m.get("platform") or "web").lower() != "discord"
-        and not str(m.get("session_id") or "").startswith("discord_")
+        if _is_private_platform(m.get("platform") or "web")
+        and not str(m.get("session_id") or "").startswith(("discord_", "youtube_"))
         and len(str(m.get("content") or "").strip()) >= 8
     ]
     if not pc_messages:
@@ -1171,7 +1198,7 @@ def run_heuristic_post_chat_extraction(
 ) -> Dict[str, Any]:
     """Extractor heuristik cepat & offline (fallback ketika LLM tidak dipanggil / gagal)."""
     result = {"mode": "heuristic", "facts": 0, "preferences": 0, "tension_added": 0, "tensions_resolved": 0}
-    if platform == "discord" or not user_text:
+    if not _is_private_platform(platform) or not user_text:
         return result
 
     clean_user = _strip_tags_clean(user_text)
@@ -1250,7 +1277,7 @@ def run_post_chat_extraction(
       3) Deteksi & resolusi akurat `unresolved_tensions`
     - Jika pesan pendek tapi emosional atau LLM gagal/offline -> fallback otomatis ke heuristik.
     """
-    if platform == "discord" or not user_text:
+    if not _is_private_platform(platform) or not user_text:
         return {"mode": "skipped", "facts": 0, "preferences": 0, "tension_added": 0, "tensions_resolved": 0}
 
     if not use_llm or not should_run_micro_extractor(user_text):
@@ -1393,7 +1420,7 @@ def schedule_post_chat_extraction(
     platform: str = "web",
 ) -> None:
     """Menjadwalkan Background Micro-Extractor secara asinkron (0 ms tambahan latensi chat/TTS)."""
-    if platform == "discord" or not user_text:
+    if not _is_private_platform(platform) or not user_text:
         return
     try:
         _micro_extractor_pool.submit(

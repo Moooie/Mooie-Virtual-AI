@@ -29,12 +29,19 @@ class BackupSkill(SkillBase):
         ".venv",
         "node_modules",
         ".pip_cache",
+        ".npm_cache",
+        ".cargo_cache",
+        ".rustup_cache",
+        ".browser_cache",
         ".playwright_browsers",
         "berisi backup file",
         "__pycache__",
         ".git",
         ".browser_profile",
         "temp_audio",
+        "storage",
+        "uploads",
+        "target",
     }
 
     ALLOWED_EXTENSIONS = {
@@ -195,9 +202,10 @@ class BackupSkill(SkillBase):
         try:
             with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
                 # 1. Arsipkan berkas proyek standar
+                exclude_dirs_lower = {d.lower() for d in self.EXCLUDE_DIRS}
                 for root, dirs, files in os.walk(self.base_dir):
-                    # Filter direktori yang dikecualikan
-                    dirs[:] = [d for d in dirs if d not in self.EXCLUDE_DIRS]
+                    # Filter direktori yang dikecualikan (case-insensitive di Windows)
+                    dirs[:] = [d for d in dirs if d.lower() not in exclude_dirs_lower]
 
                     for f in files:
                         if context.is_cancelled:
@@ -205,10 +213,11 @@ class BackupSkill(SkillBase):
 
                         fpath = os.path.join(root, f)
                         rel_path = os.path.relpath(fpath, self.base_dir)
+                        f_lower = f.lower()
                         ext = os.path.splitext(f)[1].lower()
 
-                        # Jangan simpan .env langsung (ditangani khusus dengan DPAPI)
-                        if f == ".env":
+                        # Jangan simpan .env plaintext (case-insensitive; ditangani khusus dengan DPAPI)
+                        if f_lower == ".env" or (f_lower.startswith(".env.") and f_lower != ".env.example"):
                             continue
 
                         # Periksa ekstensi yang diizinkan

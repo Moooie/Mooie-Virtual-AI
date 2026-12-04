@@ -198,8 +198,9 @@ exports.applyBoneLimits = applyBoneLimits;
   console.log(`✔ Test 10 PASSED: Web Greeting pose math validated (Total RightArm Z: ${wTotalRightArmZ.toFixed(2)} rad, Forearm Y: ${wGreetingOffsets.rightLowerArm.y.toFixed(2)} rad, Forearm Z: ${wGreetingOffsets.rightLowerArm.z.toFixed(2)} rad)`);
 
   // Test 11: DirectBoneController di index.html
-  const wDbStart = indexHtmlCode.indexOf('class DirectBoneController');
-  assert.ok(wDbStart !== -1, 'index.html harus memuat class DirectBoneController');
+  const wDbStart = indexHtmlCode.indexOf('const ALL_SUPPORTED_BONES');
+  assert.ok(wDbStart !== -1, 'index.html harus memuat ALL_SUPPORTED_BONES sebelum DirectBoneController');
+  assert.ok(indexHtmlCode.indexOf('class DirectBoneController') !== -1, 'index.html harus memuat class DirectBoneController');
 
   const wDbScript = `
 ${indexHtmlCode.slice(wDbStart, indexHtmlCode.indexOf('class ProceduralMotionController'))}
@@ -406,8 +407,43 @@ exports.DesktopRoamingController = DesktopRoamingController;
   assertRelativeExportsExist(path.join('web', 'app.js'));
   console.log('✔ Test 19 PASSED: All relative ES module imports & sleep bindings verified in Desktop Pet and Web');
 
+  // Test 20: Regression check — Prototype Pollution guard in DirectBoneController (Web & Desktop Pet)
+  const rDbStart = rendererCode.indexOf('const ALL_SUPPORTED_BONES');
+  assert.ok(rDbStart !== -1, 'desktop_pet motion_controllers.js harus memuat ALL_SUPPORTED_BONES sebelum DirectBoneController');
+  const rDbScript = `
+${rendererCode.slice(rDbStart, rendererCode.indexOf('class ProceduralMotionController'))}
+${rClassAndLimits}
+exports.DirectBoneController = DirectBoneController;
+`;
+  const rDbMod = {};
+  new Function('exports', 'THREE', rDbScript)(rDbMod, THREE);
+  const R_DBC = rDbMod.DirectBoneController;
+
+  for (const [label, DBC] of [['Web', W_DBC], ['Desktop Pet', R_DBC]]) {
+    const ctrl = new DBC();
+    assert.strictEqual(Object.getPrototypeOf(ctrl.targets), null, `${label}: targets must use null-prototype dictionary`);
+    assert.strictEqual(Object.getPrototypeOf(ctrl.current), null, `${label}: current must use null-prototype dictionary`);
+
+    const maliciousPayload = JSON.parse('{"__proto__":{"x":9},"constructor":{"y":9},"prototype":{"z":9},"invalidBone":{"x":1},"head":{"x":0.25,"y":0,"z":0}}');
+    ctrl.setBones(maliciousPayload, 2.0, 1.0);
+    const offsets = ctrl.update(0.1);
+
+    assert.strictEqual(({}).x, undefined, `${label}: Object.prototype.x must NOT be polluted`);
+    assert.strictEqual(({}).y, undefined, `${label}: Object.prototype.y must NOT be polluted`);
+    assert.strictEqual(({}).z, undefined, `${label}: Object.prototype.z must NOT be polluted`);
+    assert.strictEqual(Object.prototype.x, undefined, `${label}: Object.prototype.x must remain undefined`);
+    assert.strictEqual(Object.y, undefined, `${label}: Object.y must remain undefined`);
+    assert.strictEqual(ctrl.activeBones.has('__proto__'), false, `${label}: __proto__ must be rejected`);
+    assert.strictEqual(ctrl.activeBones.has('constructor'), false, `${label}: constructor must be rejected`);
+    assert.strictEqual(ctrl.activeBones.has('prototype'), false, `${label}: prototype must be rejected`);
+    assert.strictEqual(ctrl.activeBones.has('invalidBone'), false, `${label}: unknown bone must be rejected`);
+    assert.strictEqual(ctrl.activeBones.has('head'), true, `${label}: valid bone 'head' must still be accepted`);
+    assert.ok(offsets.head && Math.abs(offsets.head.x) > 0, `${label}: valid bone 'head' must animate`);
+  }
+  console.log('✔ Test 20 PASSED: Prototype pollution blocked in DirectBoneController.setBones (Web & Desktop Pet)');
+
   console.log('\n=========================================================');
-  console.log('🎉 ALL 19 UNIT TESTS PASSED SUCCESSFULLY! (100% PARITY) 🎉');
+  console.log('🎉 ALL 20 UNIT TESTS PASSED SUCCESSFULLY! (100% PARITY) 🎉');
   console.log('=========================================================');
 }
 

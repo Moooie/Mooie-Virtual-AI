@@ -100,6 +100,11 @@ class SkillBase:
             SkillPermission.SYSTEM_COMMAND,
             SkillPermission.FILESYSTEM_WRITE,
             SkillPermission.BROWSER,
+            SkillPermission.WORKSPACE_WRITE,
+            SkillPermission.CODE_VALIDATE,
+            SkillPermission.CODE_TEST,
+            SkillPermission.CODE_RUN,
+            SkillPermission.DEPENDENCY_INSTALL,
         }
         if (self.permissions & sensitive) and not context.is_admin:
             return False

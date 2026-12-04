@@ -77,6 +77,7 @@ struct AppState {
     auto_start_on_launch: Arc<AtomicBool>,
     settings_path: Option<PathBuf>,
     settings_lock: Mutex<()>,
+    env_lock: Arc<Mutex<()>>,
 }
 
 impl AppState {
@@ -287,8 +288,15 @@ async fn save_config(
     updates: HashMap<String, String>,
 ) -> Result<SaveConfigResponse, String> {
     let pm = Arc::clone(&state.process_manager);
+    let env_lock = Arc::clone(&state.env_lock);
     tauri::async_runtime::spawn_blocking(move || {
-        let written = env_store::save_env_updates(pm.workspace_root(), &updates)?;
+        let written = {
+            let _guard = env_lock
+                .lock()
+                .map_err(|_| "Gagal mengunci penulisan .env.".to_string())?;
+            env_store::save_env_updates(pm.workspace_root(), &updates)?
+        };
+        pm.refresh_redacted_secrets();
         let restart_required = env_store::compute_restart_required(&written);
 
         let mut hot_reloaded = Vec::new();
@@ -494,6 +502,7 @@ fn main() {
                 auto_start_on_launch,
                 settings_path,
                 settings_lock: Mutex::new(()),
+                env_lock: Arc::new(Mutex::new(())),
             });
 
             if let Err(err) = setup_tray(app.handle()) {

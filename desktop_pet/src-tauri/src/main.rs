@@ -106,10 +106,18 @@ fn notify_all_endpoints(endpoint: &'static str) {
     http_get_local(8000, endpoint);
 }
 
+#[cfg(windows)]
+fn system32_exe(exe_name: &str) -> PathBuf {
+    let sys_root = std::env::var_os("SystemRoot")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+    PathBuf::from(sys_root).join("System32").join(exe_name)
+}
+
 fn is_autostart_enabled() -> bool {
     #[cfg(windows)]
     {
-        let mut cmd = Command::new("reg");
+        let mut cmd = Command::new(system32_exe("reg.exe"));
         cmd.args(["query", RUN_REG_KEY, "/v", RUN_REG_VALUE])
             .creation_flags(CREATE_NO_WINDOW);
         cmd.output().map(|o| o.status.success()).unwrap_or(false)
@@ -123,7 +131,7 @@ fn is_autostart_enabled() -> bool {
 fn set_autostart(enabled: bool) {
     #[cfg(windows)]
     {
-        let mut cmd = Command::new("reg");
+        let mut cmd = Command::new(system32_exe("reg.exe"));
         cmd.creation_flags(CREATE_NO_WINDOW);
         if enabled {
             if let Ok(exe) = std::env::current_exe() {
@@ -152,6 +160,70 @@ fn set_autostart(enabled: bool) {
     }
 }
 
+fn is_valid_vrm_filename(file_name: &str) -> bool {
+    if file_name.is_empty()
+        || file_name.len() > 128
+        || file_name.contains("..")
+        || file_name.contains(':')
+        || !file_name.to_ascii_lowercase().ends_with(".vrm")
+    {
+        return false;
+    }
+    let stem = &file_name[..file_name.len() - 4];
+    !stem.is_empty()
+        && file_name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+fn allowed_mooieasset_origin(origin_header: Option<&str>) -> &'static str {
+    match origin_header.map(str::trim) {
+        Some("http://tauri.localhost") => "http://tauri.localhost",
+        Some("https://tauri.localhost") => "https://tauri.localhost",
+        Some("tauri://localhost") => "tauri://localhost",
+        _ => "http://tauri.localhost",
+    }
+}
+
+fn verified_file_inside_dir(base_dir: &Path, file_name: &str) -> Option<PathBuf> {
+    let canonical_base = std::fs::canonicalize(base_dir).ok()?;
+    let candidate = canonical_base.join(file_name);
+    if !candidate.is_file() {
+        return None;
+    }
+    let canonical_file = std::fs::canonicalize(&candidate).ok()?;
+    if canonical_file.starts_with(&canonical_base) && canonical_file.is_file() {
+        Some(canonical_file)
+    } else {
+        None
+    }
+}
+
+fn resolve_workspace_root() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        let mut dir = exe.parent();
+        for _ in 0..6 {
+            if let Some(d) = dir {
+                if d.join("server.py").is_file() {
+                    return Some(d.to_path_buf());
+                }
+                dir = d.parent();
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        if cwd.join("server.py").is_file() {
+            return Some(cwd);
+        }
+        if let Some(parent) = cwd.parent() {
+            if parent.join("server.py").is_file() {
+                return Some(parent.to_path_buf());
+            }
+        }
+    }
+    None
+}
+
 fn resolve_assets_dir() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -170,58 +242,30 @@ fn resolve_assets_dir() -> Option<PathBuf> {
 }
 
 fn resolve_vrm_file(file_name: &str) -> Option<PathBuf> {
-    // Path traversal guard: hanya izinkan nama file .vrm sederhana
-    if file_name.is_empty()
-        || file_name.contains('/')
-        || file_name.contains('\\')
-        || file_name.contains("..")
-        || !file_name.to_ascii_lowercase().ends_with(".vrm")
-    {
+    // Path traversal & ADS guard: hanya izinkan nama file [A-Za-z0-9_.-]+\.vrm
+    if !is_valid_vrm_filename(file_name) {
         return None;
     }
 
-    // 1. Cek direktori assets lokal bila tersedia
+    let mut allowed_roots: Vec<PathBuf> = Vec::new();
     if let Some(assets_dir) = resolve_assets_dir() {
-        let candidate = assets_dir.join(file_name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-        if let Some(workspace_root) = assets_dir.parent().and_then(|p| p.parent()) {
-            let root_candidate = workspace_root.join(file_name);
-            if root_candidate.is_file() {
-                return Some(root_candidate);
-            }
-        }
+        allowed_roots.push(assets_dir);
     }
-
-    // 2. Cek langsung relatif terhadap executable (desktop_pet/src-tauri/target/release -> root)
+    if let Some(workspace_root) = resolve_workspace_root() {
+        allowed_roots.push(workspace_root);
+    }
     if let Ok(exe) = std::env::current_exe() {
-        let mut dir = exe.parent();
-        for _ in 0..5 {
-            if let Some(d) = dir {
-                let c = d.join(file_name);
-                if c.is_file() {
-                    return Some(c);
-                }
-                dir = d.parent();
-            }
+        if let Some(exe_dir) = exe.parent() {
+            allowed_roots.push(exe_dir.to_path_buf());
         }
     }
 
-    // 3. Cek relatif terhadap working directory dan parent-nya
-    if let Ok(cwd) = std::env::current_dir() {
-        for base in [cwd.as_path(), cwd.parent().unwrap_or(cwd.as_path())] {
-            let c = base.join(file_name);
-            if c.is_file() {
-                return Some(c);
-            }
+    for base_dir in allowed_roots {
+        if let Some(verified) = verified_file_inside_dir(&base_dir, file_name) {
+            return Some(verified);
         }
     }
 
-    let direct = Path::new(file_name);
-    if direct.is_file() {
-        return Some(direct.to_path_buf());
-    }
     None
 }
 
@@ -569,12 +613,19 @@ fn main() {
                 .build(),
         )
         .register_uri_scheme_protocol("mooieasset", |_ctx, request| {
+            let origin_hdr = request
+                .headers()
+                .get(header::ORIGIN)
+                .and_then(|v| v.to_str().ok());
+            let allow_origin = allowed_mooieasset_origin(origin_hdr);
+
             if request.method() == Method::OPTIONS {
                 return Response::builder()
                     .status(StatusCode::NO_CONTENT)
-                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, allow_origin)
+                    .header(header::VARY, "Origin")
                     .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, OPTIONS")
-                    .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "*")
+                    .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Content-Type, Range")
                     .body(Vec::new())
                     .unwrap();
             }
@@ -587,7 +638,8 @@ fn main() {
                     return Response::builder()
                         .status(StatusCode::OK)
                         .header(header::CONTENT_TYPE, "model/gltf-binary")
-                        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, allow_origin)
+                        .header(header::VARY, "Origin")
                         .header(header::CACHE_CONTROL, "public, max-age=3600")
                         .body(bytes)
                         .unwrap();
@@ -596,7 +648,8 @@ fn main() {
 
             Response::builder()
                 .status(StatusCode::NOT_FOUND)
-                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, allow_origin)
+                .header(header::VARY, "Origin")
                 .body(b"VRM asset not found".to_vec())
                 .unwrap()
         })
@@ -660,4 +713,47 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("Gagal menjalankan Mooie Desktop Mascot (Tauri)");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_vrm_filenames_strictly() {
+        assert!(is_valid_vrm_filename("Mooie_Avatar.vrm"));
+        assert!(is_valid_vrm_filename("Mooie_Hangout_Avatar.vrm"));
+        assert!(is_valid_vrm_filename("model-v1.2.VRM"));
+
+        assert!(!is_valid_vrm_filename(""));
+        assert!(!is_valid_vrm_filename(".vrm"));
+        assert!(!is_valid_vrm_filename("../Mooie_Avatar.vrm"));
+        assert!(!is_valid_vrm_filename("sub/Mooie_Avatar.vrm"));
+        assert!(!is_valid_vrm_filename(r"sub\Mooie_Avatar.vrm"));
+        assert!(!is_valid_vrm_filename("C:Mooie_Avatar.vrm"));
+        assert!(!is_valid_vrm_filename("Mooie_Avatar.vrm:ads"));
+        assert!(!is_valid_vrm_filename("a..b.vrm"));
+        assert!(!is_valid_vrm_filename("server.py"));
+    }
+
+    #[test]
+    fn restricts_mooieasset_cors_origin_to_tauri() {
+        assert_eq!(
+            allowed_mooieasset_origin(Some("http://tauri.localhost")),
+            "http://tauri.localhost"
+        );
+        assert_eq!(
+            allowed_mooieasset_origin(Some("https://tauri.localhost")),
+            "https://tauri.localhost"
+        );
+        assert_eq!(
+            allowed_mooieasset_origin(Some("tauri://localhost")),
+            "tauri://localhost"
+        );
+        assert_eq!(
+            allowed_mooieasset_origin(Some("https://evil.example")),
+            "http://tauri.localhost"
+        );
+        assert_eq!(allowed_mooieasset_origin(None), "http://tauri.localhost");
+    }
 }

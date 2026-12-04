@@ -23,6 +23,10 @@ DESTRUCTIVE_PATTERNS: List[Tuple[str, str]] = [
     (r"\b(drop|truncate)\s+(table|database|schema)\b", "hapus data database"),
     (r"\b(curl|wget)\b[^|]*\|\s*(sh|bash)\b", "unduh lalu langsung jalankan"),
     (r"\bsend[-_]?(message|email)\b", "kirim pesan keluar"),
+    (r"\bremove-item\b.*-recurse\b", "hapus rekursif PowerShell"),
+    (r"\bstop-computer\b|\brestart-computer\b", "matikan atau restart komputer PowerShell"),
+    (r"\binvoke-expression\b|\biex\b", "eksekusi ekspresi PowerShell dinamis"),
+    (r"\bformat-volume\b", "format volume PowerShell"),
 ]
 
 DEFAULT_TTL = 180.0
@@ -59,11 +63,13 @@ class PermissionGate:
 
         with self._lock:
             self._purge_expired_locked()
-            if token and self._pending.get(token, {}).get("state") == "confirmed":
-                self._pending.pop(token, None)
-                return {"allowed": True, "reason": f"dikonfirmasi: {reason}", "token": token}
+            if token:
+                entry = self._pending.get(token)
+                if entry and entry.get("state") == "confirmed" and entry.get("command") == command:
+                    self._pending.pop(token, None)
+                    return {"allowed": True, "reason": f"dikonfirmasi: {reason}", "token": token}
 
-            new_token = secrets.token_hex(4)
+            new_token = secrets.token_hex(16)
             self._pending[new_token] = {
                 "command": command,
                 "reason": reason,

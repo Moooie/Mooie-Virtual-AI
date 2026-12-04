@@ -40,15 +40,113 @@ pub fn validate_proxy_path(path: &str) -> Result<(), String> {
     if !path.starts_with("/api/") {
         return Err("Path proxy harus dimulai dengan '/api/'.".to_string());
     }
+    let lower = path.to_ascii_lowercase();
     if path.contains("..")
         || path.contains('\\')
         || path.contains("//")
         || path.contains('@')
+        || path.contains('#')
+        || lower.contains("%00")
+        || lower.contains("%2e")
+        || lower.contains("%2f")
+        || lower.contains("%5c")
         || path.chars().any(|c| c.is_whitespace() || c.is_control())
     {
         return Err("Path proxy mengandung karakter atau pola yang tidak diizinkan.".to_string());
     }
     Ok(())
+}
+
+/// Validates `NINEROUTER_BASE_URL` strictly against SSRF, credential injection, and plaintext non-loopback leaks.
+/// Returns `(normalized_base_url, safe_origin)` without userinfo/query/fragment.
+pub fn validate_ninerouter_base_url(raw: &str) -> Result<(String, String), String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("NINEROUTER_BASE_URL tidak boleh kosong.".to_string());
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("NINEROUTER_BASE_URL mengandung karakter tidak valid.".to_string());
+    }
+    if trimmed.contains('?') || trimmed.contains('#') || trimmed.contains('\\') {
+        return Err("NINEROUTER_BASE_URL tidak boleh mengandung query, fragment, atau backslash.".to_string());
+    }
+
+    let (scheme, after_scheme) = if let Some(rest) = trimmed.strip_prefix("https://") {
+        ("https", rest)
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        ("http", rest)
+    } else {
+        return Err("NINEROUTER_BASE_URL harus diawali http:// atau https://.".to_string());
+    };
+
+    let authority = after_scheme.split('/').next().unwrap_or("");
+    if authority.is_empty() {
+        return Err("NINEROUTER_BASE_URL harus memiliki host yang valid.".to_string());
+    }
+    if authority.contains('@') {
+        return Err("NINEROUTER_BASE_URL tidak boleh mengandung userinfo (@).".to_string());
+    }
+
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        let Some(end_bracket) = rest.find(']') else {
+            return Err("Format host IPv6 pada NINEROUTER_BASE_URL tidak valid.".to_string());
+        };
+        let ipv6_host = &rest[..end_bracket];
+        let after_bracket = &rest[end_bracket + 1..];
+        if !after_bracket.is_empty() {
+            let Some(port_str) = after_bracket.strip_prefix(':') else {
+                return Err("Format port pada NINEROUTER_BASE_URL tidak valid.".to_string());
+            };
+            let port: u16 = port_str
+                .parse()
+                .map_err(|_| "Nomor port NINEROUTER_BASE_URL tidak valid.".to_string())?;
+            if port == 0 {
+                return Err("Nomor port NINEROUTER_BASE_URL tidak valid.".to_string());
+            }
+        }
+        ipv6_host
+    } else {
+        let mut parts = authority.split(':');
+        let host_part = parts.next().unwrap_or("");
+        if let Some(port_str) = parts.next() {
+            if parts.next().is_some() {
+                return Err("Format host:port pada NINEROUTER_BASE_URL tidak valid.".to_string());
+            }
+            let port: u16 = port_str
+                .parse()
+                .map_err(|_| "Nomor port NINEROUTER_BASE_URL tidak valid.".to_string())?;
+            if port == 0 {
+                return Err("Nomor port NINEROUTER_BASE_URL tidak valid.".to_string());
+            }
+        }
+        host_part
+    };
+
+    if host.is_empty() {
+        return Err("Host pada NINEROUTER_BASE_URL tidak boleh kosong.".to_string());
+    }
+
+    let is_loopback = host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .map(|ip| ip.is_loopback())
+            .unwrap_or(false)
+        || host
+            .parse::<std::net::Ipv6Addr>()
+            .map(|ip| ip.is_loopback())
+            .unwrap_or(false);
+
+    if scheme == "http" && !is_loopback {
+        return Err(
+            "NINEROUTER_BASE_URL untuk host non-lokal wajib menggunakan https://.".to_string(),
+        );
+    }
+
+    let safe_origin = format!("{}://{}", scheme, authority);
+    Ok((trimmed.to_string(), safe_origin))
 }
 
 fn parse_response_body(status: u16, raw: String) -> serde_json::Value {
@@ -87,6 +185,7 @@ pub fn proxy_mooie_request(
     let url = format!("http://127.0.0.1:{}{}", port, path);
     let agent = ureq::AgentBuilder::new()
         .timeout(LOCAL_PROXY_TIMEOUT)
+        .redirects(0)
         .build();
 
     let result = if upper_method == "GET" {
@@ -123,6 +222,7 @@ pub fn proxy_mooie_request(
 pub fn check_server_health_once() -> bool {
     let agent = ureq::AgentBuilder::new()
         .timeout(HEALTH_CHECK_TIMEOUT)
+        .redirects(0)
         .build();
     match agent.get("http://127.0.0.1:8000/api/health").call() {
         Ok(resp) => (200..300).contains(&resp.status()),
@@ -145,14 +245,16 @@ pub fn test_ninerouter_connection(workspace_root: &Path) -> TestConnectionResult
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "http://localhost:20128/v1".to_string());
 
-    let trimmed_base = base_url.trim().trim_end_matches('/');
-    if !trimmed_base.starts_with("http://") && !trimmed_base.starts_with("https://") {
-        return TestConnectionResult {
-            ok: false,
-            status: 0,
-            message: "NINEROUTER_BASE_URL harus diawali http:// atau https://.".to_string(),
-        };
-    }
+    let (trimmed_base, safe_origin) = match validate_ninerouter_base_url(&base_url) {
+        Ok(valid) => valid,
+        Err(msg) => {
+            return TestConnectionResult {
+                ok: false,
+                status: 0,
+                message: msg,
+            };
+        }
+    };
 
     let api_key = env_store::reveal_secret_from_dir(workspace_root, "NINEROUTER_API_KEY")
         .unwrap_or_default();
@@ -160,6 +262,7 @@ pub fn test_ninerouter_connection(workspace_root: &Path) -> TestConnectionResult
     let url = format!("{}/models", trimmed_base);
     let agent = ureq::AgentBuilder::new()
         .timeout(NINEROUTER_TIMEOUT)
+        .redirects(0)
         .build();
 
     let mut req = agent.get(&url);
@@ -193,7 +296,7 @@ pub fn test_ninerouter_connection(workspace_root: &Path) -> TestConnectionResult
         Err(ureq::Error::Transport(err)) => TestConnectionResult {
             ok: false,
             status: 0,
-            message: format!("Gagal terhubung ke {}: {}", trimmed_base, err),
+            message: format!("Gagal terhubung ke {}: {:?}", safe_origin, err.kind()),
         },
     }
 }
@@ -224,5 +327,32 @@ mod tests {
         assert!(validate_proxy_path("/api/foo\r\nHost: evil").is_err());
         assert!(validate_proxy_path("http://evil.example/api/health").is_err());
         assert!(validate_proxy_path("/api//double").is_err());
+        assert!(validate_proxy_path("/api/health#fragment").is_err());
+        assert!(validate_proxy_path("/api/%00null").is_err());
+        assert!(validate_proxy_path("/api/%2e%2e/.env").is_err());
+        assert!(validate_proxy_path("/api/%2E%2E/secret").is_err());
+        assert!(validate_proxy_path("/api/foo%2fbar").is_err());
+        assert!(validate_proxy_path("/api/foo%2Fbar").is_err());
+        assert!(validate_proxy_path("/api/foo%5cbar").is_err());
+        assert!(validate_proxy_path("/api/foo%5Cbar").is_err());
+        assert!(validate_proxy_path("/api/foo\\bar").is_err());
+    }
+
+    #[test]
+    fn validates_ninerouter_base_url_strictly() {
+        assert!(validate_ninerouter_base_url("http://localhost:20128/v1").is_ok());
+        assert!(validate_ninerouter_base_url("http://127.0.0.1:20128/v1/").is_ok());
+        assert!(validate_ninerouter_base_url("http://[::1]:20128/v1").is_ok());
+        assert!(validate_ninerouter_base_url("https://router.example.com/v1").is_ok());
+
+        // Plaintext HTTP for non-loopback rejected
+        assert!(validate_ninerouter_base_url("http://router.example.com/v1").is_err());
+        assert!(validate_ninerouter_base_url("http://169.254.169.254/latest").is_err());
+        // Userinfo (@), query (?), and fragment (#) rejected
+        assert!(validate_ninerouter_base_url("https://user:pass@router.example.com/v1").is_err());
+        assert!(validate_ninerouter_base_url("http://user:pass@localhost:20128/v1").is_err());
+        assert!(validate_ninerouter_base_url("http://localhost:20128/v1?foo=bar").is_err());
+        assert!(validate_ninerouter_base_url("http://localhost:20128/v1#frag").is_err());
+        assert!(validate_ninerouter_base_url("ftp://localhost:20128/v1").is_err());
     }
 }

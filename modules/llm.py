@@ -11,6 +11,7 @@ from modules.config import (
     SYSTEM_PROMPT,
 )
 from modules.memory import (
+    _is_private_platform,
     build_system_prompt_with_memory,
     schedule_post_chat_extraction,
 )
@@ -148,8 +149,8 @@ def get_llm_response(
             except Exception as e:
                 print(f"Error mencatat respon asisten ke chat.db: {e}")
 
-            # Fase 2: Background Semantic Micro-Extractor pasca-chat (0 ms dampak latensi, terisolasi dari Discord)
-            if platform != "discord":
+            # Fase 2: Background Semantic Micro-Extractor pasca-chat (0 ms dampak latensi, khusus platform privat PC)
+            if _is_private_platform(platform):
                 schedule_post_chat_extraction(
                     user_text=user_input,
                     ai_reply=ai_reply,
@@ -253,7 +254,7 @@ def get_multimodal_response(
             except Exception as e:
                 print(f"Error mencatat respon multimodal ke chat.db: {e}")
 
-            if platform != "discord" and user_text:
+            if _is_private_platform(platform) and user_text:
                 schedule_post_chat_extraction(
                     user_text=user_text,
                     ai_reply=ai_reply,
@@ -380,7 +381,7 @@ def stream_multimodal_response(
             except Exception as e:
                 print(f"Error mencatat respon asisten streaming ke chat.db: {e}")
 
-            if platform != "discord" and not cancelled:
+            if _is_private_platform(platform) and not cancelled:
                 schedule_post_chat_extraction(
                     user_text=user_text,
                     ai_reply=complete_text,

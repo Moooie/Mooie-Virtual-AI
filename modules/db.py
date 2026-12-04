@@ -519,9 +519,15 @@ def extract_search_keywords(text: str) -> List[str]:
     return keywords if keywords else words[:4]
 
 
-def search_files_fts(query: str, limit: int = 5) -> List[Dict[str, Any]]:
+def _escape_like(term: str) -> str:
+    """Escape karakter wildcard LIKE SQLite (\\, %, _) agar diperlakukan literal."""
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def search_files_fts(query: str, limit: int = 5, include_public: bool = False) -> List[Dict[str, Any]]:
     """Mencari berkas menggunakan Hybrid Search (SQLite FTS5 + Ekspansi Sinonim Indo<->EN + TF-IDF Cosine).
     Kebal typo ringan, variasi imbuhan Indonesia, dan beda bahasa (mis. 'gambar kucing' <-> 'cat_photo.png').
+    Secara default mengecualikan berkas unggahan publik ('discord', 'youtube_chat') demi isolasi PC.
     """
     keywords = extract_search_keywords(query)
     fts_match_query = build_expanded_fts_query(query, prefix_match=True, max_terms=14)
@@ -530,13 +536,15 @@ def search_files_fts(query: str, limit: int = 5) -> List[Dict[str, Any]]:
 
     fts_ranks: Dict[int, int] = {}
     candidates_by_id: Dict[int, Dict[str, Any]] = {}
+    public_filter_and = "" if include_public else "AND LOWER(COALESCE(f.platform, 'web')) NOT IN ('discord', 'youtube_chat')"
+    public_filter_where = "" if include_public else "WHERE LOWER(COALESCE(f.platform, 'web')) NOT IN ('discord', 'youtube_chat')"
 
     with get_files_db() as con:
         # 1. Tahap Lexical: FTS5 dengan ekspansi sinonim dwibahasa
         if fts_match_query:
             try:
                 rows = con.execute(
-                    """
+                    f"""
                     SELECT fts.file_id, f.filename, f.folder_category, f.stored_path,
                            COALESCE(c.summary, '') as summary,
                            COALESCE(c.extracted_text, '') as extracted_text,
@@ -544,7 +552,7 @@ def search_files_fts(query: str, limit: int = 5) -> List[Dict[str, Any]]:
                     FROM file_fts fts
                     JOIN files f ON f.id = fts.file_id
                     LEFT JOIN file_contents c ON c.file_id = f.id
-                    WHERE file_fts MATCH ?
+                    WHERE file_fts MATCH ? {public_filter_and}
                     ORDER BY rank
                     LIMIT ?
                     """,
@@ -568,12 +576,13 @@ def search_files_fts(query: str, limit: int = 5) -> List[Dict[str, Any]]:
         # 2. Tahap Semantic/Fuzzy Offline: tarik berkas terbaru untuk rerank TF-IDF char+word cosine
         try:
             recent_rows = con.execute(
-                """
+                f"""
                 SELECT f.id as file_id, f.filename, f.folder_category, f.stored_path,
                        COALESCE(c.summary, '') as summary,
                        COALESCE(c.extracted_text, '') as extracted_text
                 FROM files f
                 LEFT JOIN file_contents c ON c.file_id = f.id
+                {public_filter_where}
                 ORDER BY f.id DESC
                 LIMIT 200
                 """
@@ -620,16 +629,18 @@ def search_files_fts(query: str, limit: int = 5) -> List[Dict[str, Any]]:
     return results
 
 
-def get_recent_files_memory(limit: int = 12) -> List[Dict[str, Any]]:
-    """Mengambil daftar berkas terbaru beserta ringkasannya untuk konteks memori LLM."""
+def get_recent_files_memory(limit: int = 12, include_public: bool = False) -> List[Dict[str, Any]]:
+    """Mengambil daftar berkas terbaru beserta ringkasannya untuk konteks memori LLM (terisolasi dari publik)."""
     results = []
+    public_filter_where = "" if include_public else "WHERE LOWER(COALESCE(f.platform, 'web')) NOT IN ('discord', 'youtube_chat')"
     with get_files_db() as con:
         rows = con.execute(
-            """
+            f"""
             SELECT f.id, f.filename, f.folder_category, f.created_at,
                    COALESCE(c.summary, '') as summary
             FROM files f
             LEFT JOIN file_contents c ON c.file_id = f.id
+            {public_filter_where}
             ORDER BY f.id DESC
             LIMIT ?
             """,
@@ -722,24 +733,32 @@ def search_chat_messages(
     session_id: Optional[str] = None,
     limit: int = 5,
     days: int = 7,
+    exclude_public: bool = False,
 ) -> List[Dict[str, Any]]:
     """Mencari kutipan obrolan masa lalu di chat.db berdasarkan kata kunci yang relevan
     dalam rentang waktu retensi (default: 7 hari terakhir), diurutkan berdasarkan skor relevansi.
     """
-    keywords = extract_search_keywords(query)
+    keywords = extract_search_keywords(query)[:16]
     if not keywords:
         return []
 
-    score_expr = " + ".join("(CASE WHEN content LIKE ? THEN 1 ELSE 0 END)" for _ in keywords)
-    where_clause = " OR ".join("content LIKE ?" for _ in keywords)
+    score_expr = " + ".join("(CASE WHEN m.content LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)" for _ in keywords)
+    where_clause = " OR ".join("m.content LIKE ? ESCAPE '\\'" for _ in keywords)
 
-    params: List[Any] = [f"%{k}%" for k in keywords] * 2
+    escaped_patterns = [f"%{_escape_like(k)}%" for k in keywords]
+    params: List[Any] = escaped_patterns * 2
     params.append(f"-{max(1, int(days))} days")
 
     extra_session = ""
     if session_id:
-        extra_session = "AND session_id = ? "
+        extra_session = "AND m.session_id = ? "
         params.append(session_id)
+    elif exclude_public:
+        extra_session = (
+            "AND LOWER(COALESCE(s.platform, 'web')) IN ('web', 'desktop', 'game_watcher') "
+            "AND m.session_id NOT LIKE 'discord_%' "
+            "AND m.session_id NOT LIKE 'youtube_%' "
+        )
 
     params.append(int(limit))
 
@@ -748,10 +767,11 @@ def search_chat_messages(
         try:
             rows = con.execute(
                 f"""
-                SELECT id, session_id, role, content, created_at, ({score_expr}) as relevance
-                FROM messages
-                WHERE ({where_clause}) AND created_at >= datetime('now', ?) {extra_session}
-                ORDER BY relevance DESC, id DESC
+                SELECT m.id, m.session_id, m.role, m.content, m.created_at, ({score_expr}) as relevance
+                FROM messages m
+                LEFT JOIN sessions s ON s.session_id = m.session_id
+                WHERE ({where_clause}) AND m.created_at >= datetime('now', ?) {extra_session}
+                ORDER BY relevance DESC, m.id DESC
                 LIMIT ?
                 """,
                 params,
@@ -1090,14 +1110,18 @@ def get_historical_chat_records(limit: int = 150) -> List[Dict[str, Any]]:
         except Exception:
             pass
 
-        # 2. Dari messages (role='user')
+        # 2. Dari messages (role='user', khusus platform privat PC)
         try:
             m_rows = con.execute(
                 """
-                SELECT id, role, content, created_at
-                FROM messages
-                WHERE role = 'user' AND length(content) >= 8
-                ORDER BY id DESC
+                SELECT m.id, m.role, m.content, m.created_at
+                FROM messages m
+                LEFT JOIN sessions s ON s.session_id = m.session_id
+                WHERE m.role = 'user' AND length(m.content) >= 8
+                  AND LOWER(COALESCE(s.platform, 'web')) IN ('web', 'desktop', 'game_watcher')
+                  AND m.session_id NOT LIKE 'discord_%'
+                  AND m.session_id NOT LIKE 'youtube_%'
+                ORDER BY m.id DESC
                 LIMIT ?
                 """,
                 (limit,),
@@ -1405,7 +1429,7 @@ def search_long_term_facts(query: str, limit: int = 5) -> List[Dict[str, Any]]:
 
 
 def get_expiring_messages(days: int = 7, limit: int = 160) -> List[Dict[str, Any]]:
-    """Mengambil pesan non-Discord yang akan kedaluwarsa (> `days` hari) sebelum dihapus retensi."""
+    """Mengambil pesan platform privat PC yang akan kedaluwarsa (> `days` hari) sebelum dihapus retensi."""
     days = max(1, int(days))
     with get_chat_db() as con:
         rows = con.execute(
@@ -1415,8 +1439,9 @@ def get_expiring_messages(days: int = 7, limit: int = 160) -> List[Dict[str, Any
             FROM messages m
             LEFT JOIN sessions s ON s.session_id = m.session_id
             WHERE m.created_at < datetime('now', ?)
-              AND COALESCE(s.platform, 'web') != 'discord'
+              AND LOWER(COALESCE(s.platform, 'web')) IN ('web', 'desktop', 'game_watcher')
               AND m.session_id NOT LIKE 'discord_%'
+              AND m.session_id NOT LIKE 'youtube_%'
             ORDER BY m.created_at ASC, m.id ASC
             LIMIT ?
             """,

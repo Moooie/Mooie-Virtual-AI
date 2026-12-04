@@ -498,8 +498,16 @@ function showThoughtBubble(text, duration = 4500) {
     clearTimeout(thoughtHideTimer);
     thoughtHideTimer = null;
   }
-  const clean = text.replace(/^💭\s*/, '');
-  thought.innerHTML = `<span style="font-style: normal; margin-right: 4px;">💭</span>${clean}`;
+  const clean = String(text ?? '').replace(/^💭\s*/, '');
+  thought.textContent = '';
+  const badge = document.createElement('span');
+  badge.style.fontStyle = 'normal';
+  badge.style.marginRight = '4px';
+  badge.textContent = '💭';
+  const textNode = document.createElement('span');
+  textNode.textContent = clean;
+  thought.appendChild(badge);
+  thought.appendChild(textNode);
   thought.style.display = 'block';
   thought.style.opacity = '1';
 
@@ -878,7 +886,7 @@ async function refreshVoiceStatus() {
 btnMic?.addEventListener('click', async (e) => {
   e.stopPropagation();
   try {
-    await fetch('http://127.0.0.1:8001/api/toggle_voice', { cache: 'no-store' });
+    await fetch('http://127.0.0.1:8001/api/toggle_voice', { method: 'POST', cache: 'no-store' });
   } catch (e) {}
   refreshVoiceStatus();
 });

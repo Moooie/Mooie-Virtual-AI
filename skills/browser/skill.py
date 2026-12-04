@@ -13,6 +13,7 @@ import os
 import shutil
 import threading
 from typing import Optional, Dict, Any, List
+from urllib.parse import quote_plus
 
 from skills.base import SkillBase, SkillContext, SkillResult, SkillPermission
 from skills.browser.privacy import (
@@ -243,6 +244,11 @@ class BrowserSkill(SkillBase):
 
             # Guard seluruh request/redirect/subresource halaman
             await self._context.route("**/*", self._route_guard)
+            if hasattr(self._context, "route_web_socket"):
+                try:
+                    await self._context.route_web_socket("**/*", self._ws_route_guard)
+                except Exception as ws_err:
+                    logger.debug("[BrowserSkill] route_web_socket tidak aktif: %s", ws_err)
 
             if len(self._context.pages) > 0:
                 self._page = self._context.pages[0]
@@ -262,6 +268,30 @@ class BrowserSkill(SkillBase):
         else:
             try:
                 await route.continue_()
+            except Exception:
+                pass
+
+    async def _ws_route_guard(self, ws_route):
+        """Memblokir koneksi WebSocket ke host lokal/privat atau domain terlarang."""
+        url = ws_route.url or ""
+        lower = url.strip().lower()
+        if lower.startswith("ws://"):
+            check_url = "http://" + url.strip()[5:]
+        elif lower.startswith("wss://"):
+            check_url = "https://" + url.strip()[6:]
+        else:
+            check_url = url
+
+        blocked, reason = is_subresource_forbidden(check_url)
+        if blocked:
+            logger.warning("[BrowserSkill] WebSocket diblokir: %s (%s)", url[:160], reason)
+            try:
+                await ws_route.close(code=1008, reason="Blocked by privacy guard")
+            except Exception:
+                pass
+        else:
+            try:
+                ws_route.connect_to_server()
             except Exception:
                 pass
 
@@ -508,7 +538,7 @@ class BrowserSkill(SkillBase):
     def search_duckduckgo(self, query: str) -> SkillResult:
         """Pencarian web via DuckDuckGo HTML ringkas (ramah privasi, tanpa tracking)."""
         clean_q = redact_pii(query).strip()
-        search_url = f"https://html.duckduckgo.com/html/?q={clean_q.replace(' ', '+')}"
+        search_url = f"https://html.duckduckgo.com/html/?q={quote_plus(clean_q)}"
         nav_res = self.navigate(search_url)
         if not nav_res.success:
             return nav_res

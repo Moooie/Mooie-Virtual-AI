@@ -23,7 +23,7 @@ from modules.config import (
     CODING_TIMEOUT_TEST,
 )
 from skills.coding.languages import get_language_registry, LanguageSpec
-from skills.coding.workspace import ProjectWorkspace, PathSecurityError
+from skills.coding.workspace import ProjectWorkspace, PathSecurityError, MAX_FILE_SIZE_BYTES
 from skills.coding.sandbox import (
     SandboxRunner,
     validate_html_content,
@@ -48,8 +48,8 @@ FORBIDDEN_TEST_SUPPRESSIONS = [
 class CodingAgent:
     """Agen pengembang multi-bahasa dengan review-first flow dan autonomous self-fix."""
 
-    def __init__(self, project_name: str, language: Optional[str] = None):
-        self.workspace = ProjectWorkspace(project_name)
+    def __init__(self, project_name: str, language: Optional[str] = None, root_dir: Optional[str] = None):
+        self.workspace = ProjectWorkspace(project_name, root_dir=root_dir)
         self.registry = get_language_registry()
         self.runner = SandboxRunner(self.workspace.root_path)
         self.language_id = language or self.registry.detect_project_language(self.workspace.root_path) or "python"
@@ -160,20 +160,51 @@ class CodingAgent:
     # 2. PENERAPAN PERUBAHAN (REVIEW-FIRST APPLY)
     # -------------------------------------------------------------
     def apply_plan(self, staged_files: List[Dict[str, Any]], approve_risky: bool = False) -> Dict[str, Any]:
-        """Menulis perubahan ke disk setelah user memberikan persetujuan."""
-        # Verifikasi file berisiko
-        if any(f.get("is_risky") for f in staged_files) and not approve_risky:
+        """Menulis perubahan ke disk setelah validasi sisi-server penuh atas semua berkas."""
+        if not isinstance(staged_files, list) or not staged_files:
             return {
                 "success": False,
-                "error": "Terdapat file berisiko tinggi. Memerlukan persetujuan eksplisit (approve_risky=True).",
+                "error": "Daftar berkas yang distage kosong atau tidak valid.",
             }
+
+        # Validasi ulang seluruh path, ukuran, null byte, dan status is_risky di sisi server
+        # (JANGAN PERNAH mempercayai abs_path atau is_risky dari pemanggil)
+        sanitized_files: List[Dict[str, Any]] = []
+        for sf in staged_files:
+            if not isinstance(sf, dict):
+                return {"success": False, "error": "Entri staged file tidak valid."}
+            rel_path = sf.get("rel_path")
+            new_content = sf.get("new_content")
+            if not isinstance(rel_path, str) or not rel_path.strip():
+                return {"success": False, "error": "Entri staged file tidak memiliki 'rel_path' yang valid."}
+            if not isinstance(new_content, str):
+                return {"success": False, "error": f"Konten berkas '{rel_path}' tidak valid."}
+
+            safe, _, reason = self.workspace.validate_relative_path(rel_path)
+            if not safe:
+                return {"success": False, "error": f"Validasi path '{rel_path}' ditolak: {reason}"}
+
+            content_bytes = new_content.encode("utf-8")
+            if len(content_bytes) > MAX_FILE_SIZE_BYTES:
+                return {"success": False, "error": f"Ukuran berkas '{rel_path}' melebihi batas maksimum."}
+            if b"\0" in content_bytes:
+                return {"success": False, "error": f"Berkas biner tidak diizinkan: '{rel_path}'."}
+
+            is_risky, _ = self.registry.is_file_risky(rel_path)
+            if is_risky and not approve_risky:
+                return {
+                    "success": False,
+                    "error": "Terdapat file berisiko tinggi. Memerlukan persetujuan eksplisit (approve_risky=True).",
+                }
+
+            sanitized_files.append({"rel_path": rel_path, "new_content": new_content})
 
         # Buat snapshot sebelum menulis
         snapshot_id = self.workspace.create_snapshot("pre-apply snapshot")
 
         applied = []
         errors = []
-        for sf in staged_files:
+        for sf in sanitized_files:
             ok, msg = self.workspace.apply_file_change(sf, approve_risky=approve_risky)
             if ok:
                 applied.append(sf["rel_path"])
@@ -444,16 +475,22 @@ class CodingAgent:
         if not fixes:
             return False, "LLM tidak menghasilkan perbaikan berkas yang valid."
 
+        staged_fixes = []
         for item in fixes:
             p = item.get("path", "").strip()
             c = item.get("content", "")
             try:
                 staged = self.workspace.stage_file_change(p, c)
-                ok, msg = self.workspace.apply_file_change(staged, approve_risky=True)
-                if not ok:
-                    return False, f"Gagal menerapkan file perbaikan '{p}': {msg}"
+                if staged.get("is_risky"):
+                    return False, f"Perbaikan otonom ditolak: file berisiko tinggi '{p}' memerlukan persetujuan manual."
+                staged_fixes.append((p, staged))
             except Exception as e:
                 return False, f"Stage perbaikan '{p}' gagal: {e}"
+
+        for p, staged in staged_fixes:
+            ok, msg = self.workspace.apply_file_change(staged, approve_risky=False)
+            if not ok:
+                return False, f"Gagal menerapkan file perbaikan '{p}': {msg}"
 
         return True, f"{len(fixes)} berkas berhasil diperbaiki."
 

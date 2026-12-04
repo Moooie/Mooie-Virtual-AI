@@ -21,10 +21,36 @@ const POSES = [
   { leftUpperArm: { x: 0.12, y: -0.08, z: -1.25 }, rightUpperArm: { x: 0.12, y: 0.08, z: 1.25 }, leftLowerArm: { x: 0, y: -0.16, z: 0 }, rightLowerArm: { x: 0, y: 0.16, z: 0 }, head: { x: 0.02, y: -0.08, z: -0.01 }, neck: { x: 0, y: -0.04, z: 0 }, spine: { x: 0, y: -0.01, z: 0 }, chest: { x: 0, y: 0.01, z: 0 } }
 ];
 
+const ALL_SUPPORTED_BONES = [
+  'hips', 'spine', 'chest', 'upperChest', 'neck', 'head', 'jaw',
+  'leftShoulder', 'rightShoulder',
+  'leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm',
+  'leftHand', 'rightHand',
+  // Tulang Kaki & Telapak Kaki (Walk Cycle & Resting Poses)
+  'leftUpperLeg', 'rightUpperLeg',
+  'leftLowerLeg', 'rightLowerLeg',
+  'leftFoot', 'rightFoot',
+  'leftToes', 'rightToes',
+  // Jari Tangan Kanan
+  'rightIndexProximal', 'rightIndexIntermediate', 'rightIndexDistal',
+  'rightMiddleProximal', 'rightMiddleIntermediate', 'rightMiddleDistal',
+  'rightRingProximal', 'rightRingIntermediate', 'rightRingDistal',
+  'rightLittleProximal', 'rightLittleIntermediate', 'rightLittleDistal',
+  'rightThumbMetacarpal', 'rightThumbProximal', 'rightThumbDistal',
+  // Jari Tangan Kiri
+  'leftIndexProximal', 'leftIndexIntermediate', 'leftIndexDistal',
+  'leftMiddleProximal', 'leftMiddleIntermediate', 'leftMiddleDistal',
+  'leftRingProximal', 'leftRingIntermediate', 'leftRingDistal',
+  'leftLittleProximal', 'leftLittleIntermediate', 'leftLittleDistal',
+  'leftThumbMetacarpal', 'leftThumbProximal', 'leftThumbDistal',
+];
+
+const ALLOWED_BONE_SET = new Set(ALL_SUPPORTED_BONES);
+
 class DirectBoneController {
   constructor() {
-    this.targets = {};    // { [boneName]: { x: 0, y: 0, z: 0, weight: 1.0, duration: 3.0, elapsed: 0.0 } }
-    this.current = {};    // { [boneName]: { x: 0, y: 0, z: 0 } }
+    this.targets = Object.create(null);    // { [boneName]: { x: 0, y: 0, z: 0, weight: 1.0, duration: 3.0, elapsed: 0.0 } }
+    this.current = Object.create(null);    // { [boneName]: { x: 0, y: 0, z: 0 } }
     this.activeBones = new Set();
   }
 
@@ -34,6 +60,7 @@ class DirectBoneController {
     const wt = Math.max(0.0, Math.min(1.0, Number(weight) || 1.0));
 
     for (const [boneName, rot] of Object.entries(boneMap)) {
+      if (!ALLOWED_BONE_SET.has(boneName)) continue;
       if (!rot || typeof rot !== 'object') continue;
       const x = Number(rot.x) || 0;
       const y = Number(rot.y) || 0;
@@ -69,6 +96,10 @@ class DirectBoneController {
 
     const toRemove = [];
     for (const boneName of this.activeBones) {
+      if (!ALLOWED_BONE_SET.has(boneName)) {
+        toRemove.push(boneName);
+        continue;
+      }
       const tgt = this.targets[boneName];
       const cur = this.current[boneName];
       if (!tgt || !cur) {
@@ -1540,29 +1571,6 @@ function scaleOffsets(offsets, scale) {
   }
   return out;
 }
-
-const ALL_SUPPORTED_BONES = [  'hips', 'spine', 'chest', 'upperChest', 'neck', 'head', 'jaw',
-  'leftShoulder', 'rightShoulder',
-  'leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm',
-  'leftHand', 'rightHand',
-  // Tulang Kaki & Telapak Kaki (Walk Cycle & Resting Poses)
-  'leftUpperLeg', 'rightUpperLeg',
-  'leftLowerLeg', 'rightLowerLeg',
-  'leftFoot', 'rightFoot',
-  'leftToes', 'rightToes',
-  // Jari Tangan Kanan
-  'rightIndexProximal', 'rightIndexIntermediate', 'rightIndexDistal',
-  'rightMiddleProximal', 'rightMiddleIntermediate', 'rightMiddleDistal',
-  'rightRingProximal', 'rightRingIntermediate', 'rightRingDistal',
-  'rightLittleProximal', 'rightLittleIntermediate', 'rightLittleDistal',
-  'rightThumbMetacarpal', 'rightThumbProximal', 'rightThumbDistal',
-  // Jari Tangan Kiri
-  'leftIndexProximal', 'leftIndexIntermediate', 'leftIndexDistal',
-  'leftMiddleProximal', 'leftMiddleIntermediate', 'leftMiddleDistal',
-  'leftRingProximal', 'leftRingIntermediate', 'leftRingDistal',
-  'leftLittleProximal', 'leftLittleIntermediate', 'leftLittleDistal',
-  'leftThumbMetacarpal', 'leftThumbProximal', 'leftThumbDistal',
-];
 
 export {
   POSES,

@@ -15,6 +15,8 @@ from skills.piano import PianoSkill, parse_notes, plan as plan_notes, preview, r
 SONGS_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "piano_songs.json"
 )
+MAX_SAVED_SONGS = 200
+_songs_lock = threading.Lock()
 
 CUES = ("piano", "pianika")
 PLAY_RE = re.compile(r"\b(?:mainkan|mainin|bawain|putarkan|putar|nyanyiin|setel|main|dengar)\b")
@@ -96,11 +98,28 @@ def get_song(name: str) -> Optional[dict]:
 
 
 def save_song(name: str, notes: List[str], bpm: float, source: str = "llm") -> None:
-    songs = load_songs()
-    songs[name.lower()] = {"bpm": bpm, "notes": list(notes), "source": source}
-    os.makedirs(os.path.dirname(SONGS_PATH), exist_ok=True)
-    with open(SONGS_PATH, "w", encoding="utf-8") as f:
-        json.dump(songs, f, ensure_ascii=False, indent=2)
+    key = (name or "").strip().lower()
+    if not key:
+        return
+    with _songs_lock:
+        songs = load_songs()
+        songs.pop(key, None)
+        songs[key] = {"bpm": bpm, "notes": list(notes), "source": source}
+        while len(songs) > MAX_SAVED_SONGS:
+            oldest_key = next(iter(songs))
+            songs.pop(oldest_key, None)
+        os.makedirs(os.path.dirname(SONGS_PATH), exist_ok=True)
+        tmp_path = f"{SONGS_PATH}.{os.getpid()}.{threading.get_ident()}.tmp"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(songs, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, SONGS_PATH)
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
 
 # ---------------------------------------------------------------

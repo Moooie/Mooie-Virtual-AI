@@ -7,10 +7,13 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use serde::Serialize;
+
+static ENV_TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Exact set of secret environment keys masked by `load_config`.
 pub const SECRET_KEYS: &[&str] = &[
@@ -20,6 +23,129 @@ pub const SECRET_KEYS: &[&str] = &[
     "FISH_MODEL_ID",
     "DISCORD_BOT_TOKEN",
 ];
+
+/// Explicit static allowlist of known Mooie configuration keys (merged with keys parsed from `.env.example`).
+/// Prevents writing arbitrary Python/OS runtime injection variables such as `PYTHONPATH` or `PYTHONSTARTUP`.
+const KNOWN_ALLOWED_ENV_KEYS: &[&str] = &[
+    // Server & ports
+    "PORT",
+    "WS_PORT",
+    "GAMEWATCHER_PORT",
+    // LLM & 9router
+    "NINEROUTER_BASE_URL",
+    "NINEROUTER_API_KEY",
+    "LLM_MODEL",
+    "LLM_TEMPERATURE",
+    "LLM_MAX_TOKENS",
+    "VLM_MODEL",
+    "VLM_MAX_TOKENS",
+    // STT (Groq Whisper)
+    "GROQ_API_KEY",
+    "STT_MODEL",
+    "STT_LANGUAGE",
+    "STT_PROMPT",
+    "STT_NOISE_GATE_BAND",
+    "STT_HIGHPASS_HZ",
+    "STT_MIN_AUDIO_SECONDS",
+    "STT_MIN_VOICED_RATIO",
+    "STT_NO_SPEECH_MAX",
+    "STT_HALLUCINATION_BLOCKLIST",
+    "STT_HALLUCINATION_MAX_SECONDS",
+    // TTS (Fish Audio)
+    "FISH_API_KEY",
+    "FISH_MODEL_ID",
+    "FISH_TTS_ENGINE",
+    "TTS_SPEED",
+    "FISH_TEMPERATURE",
+    "FISH_TOP_P",
+    "FISH_REPETITION_PENALTY",
+    // Privacy & retention
+    "ALLOW_USER_NAME_MENTION",
+    "USER_NAME",
+    "USER_FILTER_NAMES",
+    "AUTO_DELETE_DAYS",
+    // Discord & access control
+    "DISCORD_BOT_TOKEN",
+    "DISCORD_OWNER_IDS",
+    "DISCORD_ALLOWED_GUILD_IDS",
+    // Game Watcher & screen capture
+    "TARGET_MONITOR",
+    "CAPTURE_WIDTH",
+    "CAPTURE_HEIGHT",
+    "CAPTURE_QUALITY",
+    "GAMEWATCHER_REALTIME_SPEAK",
+    "STATIC_DIFF_THRESHOLD",
+    "AFK_CYCLES_TRIGGER",
+    // YouTube Live Chat
+    "YOUTUBE_LIVE_URL",
+    "YOUTUBE_CHAT_ENABLED",
+    "YOUTUBE_CHAT_INTERVAL",
+    "YOUTUBE_CHAT_ONLY_MENTION",
+    // Subconscious idle
+    "ENABLE_SUBCONSCIOUS_IDLE",
+    "SUBCONSCIOUS_IDLE_MINUTES",
+    "SUBCONSCIOUS_MAX_BURST",
+    // Backup
+    "WEEKLY_BACKUP_ENABLED",
+    "BACKUP_INTERVAL_DAYS",
+    "BACKUP_MAX_KEEP",
+    "BACKUP_DEST_DIR",
+    // Browser & Piano
+    "PLAYWRIGHT_BROWSERS_PATH",
+    "BROWSER_PROFILE_DIR",
+    "BROWSER_ENGINE",
+    "BROWSER_HEADLESS",
+    "BROWSER_EPHEMERAL",
+    "BROWSER_KILLSWITCH_KEY",
+    "PIANO_ENABLED",
+    "PIANO_URL",
+    "PIANO_BPM",
+    // Voice & VAD
+    "VOICE_MODE",
+    "VOICE_DUPLEX_PREFETCH",
+    "VOICE_DUPLEX_ENERGY_RATIO",
+    "VOICE_DUPLEX_MAX_FALSE_BARGEINS",
+    "MIC_MODE",
+    "VAD_SILENCE_TIMEOUT",
+    "VAD_ENERGY_THRESHOLD",
+    "VAD_MAX_SPEECH_TIMEOUT",
+    "VAD_NOISE_RATIO",
+    "VAD_BAND_RATIO",
+    "VAD_THRESHOLD_MAX",
+    "VAD_SPECTRAL_BAND",
+    "VAD_SPECTRAL_FLOOR_RATIO",
+    "VAD_SEGMENT_BAND_MIN",
+    "MIC_FAN_FILTER",
+    "MIC_AUTO_GAIN",
+    "AUDIO_INPUT_DEVICE",
+    "VAD_VOICE_GAP_TIMEOUT",
+    "VAD_HARMONY_MIN",
+    "VAD_VOICED_BAND_MIN",
+    "VAD_MIN_VOICED_RATIO",
+    "VAD_BREATH_BAND",
+    "VAD_BREATH_FLOOR_RATIO",
+    "VAD_BREATH_MAX_GAP",
+    // Sleep schedule
+    "SLEEP_ENABLED",
+    "SLEEP_START",
+    "SLEEP_END",
+    "SLEEP_REPLY_COOLDOWN_MINUTES",
+    "SLEEP_RETURN_IDLE_MINUTES",
+];
+
+fn build_allowed_env_keys(workspace_root: &Path) -> HashSet<String> {
+    let mut allowed: HashSet<String> = KNOWN_ALLOWED_ENV_KEYS
+        .iter()
+        .map(|k| (*k).to_string())
+        .collect();
+    let example_path = workspace_root.join(".env.example");
+    if let Ok((example_keys, _)) = parse_file_to_map(&example_path) {
+        for key in example_keys {
+            allowed.insert(key);
+        }
+    }
+    allowed
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct EnvEntry {
@@ -106,18 +232,24 @@ fn parse_env_line(line: &str) -> Option<ParsedLine> {
 }
 
 fn sanitize_value(raw: &str) -> String {
-    raw.replace(['\r', '\n'], "")
+    raw.chars()
+        .filter(|&c| c != '\r' && c != '\n' && c != '\0' && (!c.is_control() || c == '\t'))
+        .collect()
+}
+
+fn escape_double_quoted(clean: &str) -> String {
+    clean.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 fn format_env_value(value: &str, preferred_quote: QuoteStyle) -> String {
     let clean = sanitize_value(value);
     match preferred_quote {
-        QuoteStyle::Double => format!("\"{}\"", clean.replace('"', "\\\"")),
+        QuoteStyle::Double => format!("\"{}\"", escape_double_quoted(&clean)),
         QuoteStyle::Single => {
             if !clean.contains('\'') {
                 format!("'{}'", clean)
             } else {
-                format!("\"{}\"", clean.replace('"', "\\\""))
+                format!("\"{}\"", escape_double_quoted(&clean))
             }
         }
         QuoteStyle::None => {
@@ -127,7 +259,7 @@ fn format_env_value(value: &str, preferred_quote: QuoteStyle) -> String {
                 || clean.contains('"')
                 || clean.contains('\'');
             if needs_quotes {
-                format!("\"{}\"", clean.replace('"', "\\\""))
+                format!("\"{}\"", escape_double_quoted(&clean))
             } else {
                 clean
             }
@@ -271,9 +403,16 @@ pub fn save_env_updates(
         return Ok(Vec::new());
     }
 
+    let allowed_keys = build_allowed_env_keys(workspace_root);
     for key in updates.keys() {
         if !is_valid_env_key(key) {
             return Err(format!("Nama kunci environment tidak valid: '{}'", key));
+        }
+        if !allowed_keys.contains(key) {
+            return Err(format!(
+                "Kunci environment '{}' tidak termasuk dalam daftar kunci Mooie yang diizinkan.",
+                key
+            ));
         }
     }
 
@@ -334,15 +473,17 @@ pub fn save_env_updates(
         final_content.push_str(line_ending);
     }
 
-    // Atomic write: write + sync to `.env.tmp` in the same directory, then rename onto `.env`
-    let tmp_path = workspace_root.join(".env.tmp");
+    // Atomic write: write + sync to unique `.env.<pid>.<counter>.tmp` in the same directory, then rename onto `.env`
+    let tmp_counter = ENV_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(".env.{}.{}.tmp", std::process::id(), tmp_counter);
+    let tmp_path = workspace_root.join(&tmp_name);
     {
         let mut f = File::create(&tmp_path)
-            .map_err(|e| format!("Gagal membuat file sementara .env.tmp: {}", e))?;
+            .map_err(|e| format!("Gagal membuat file sementara {}: {}", tmp_name, e))?;
         f.write_all(final_content.as_bytes())
-            .map_err(|e| format!("Gagal menulis .env.tmp: {}", e))?;
+            .map_err(|e| format!("Gagal menulis {}: {}", tmp_name, e))?;
         f.sync_all()
-            .map_err(|e| format!("Gagal sinkronisasi .env.tmp ke disk: {}", e))?;
+            .map_err(|e| format!("Gagal sinkronisasi {} ke disk: {}", tmp_name, e))?;
     }
 
     let mut last_err = None;
@@ -468,6 +609,11 @@ mod tests {
             "UNCHANGED=keep_me\r\n",
         );
         fs::write(dir.path.join(".env"), original).unwrap();
+        fs::write(
+            dir.path.join(".env.example"),
+            "USER_NAME=\nSTT_PROMPT=\nSINGLE_KEY=\nAPPENDED_KEY=\n",
+        )
+        .unwrap();
 
         let mut updates = HashMap::new();
         updates.insert("USER_NAME".to_string(), "NewUser".to_string());
@@ -483,9 +629,16 @@ mod tests {
             written,
             vec!["APPENDED_KEY", "SINGLE_KEY", "STT_PROMPT", "USER_NAME"]
         );
+        let remaining_tmps: Vec<String> = fs::read_dir(&dir.path)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".tmp"))
+            .collect();
         assert!(
-            !dir.path.join(".env.tmp").exists(),
-            ".env.tmp must be cleaned up by atomic rename"
+            remaining_tmps.is_empty(),
+            "temporary .env.*.tmp files must be cleaned up by atomic rename, found: {:?}",
+            remaining_tmps
         );
 
         let updated = fs::read_to_string(dir.path.join(".env")).unwrap();
@@ -637,6 +790,54 @@ mod tests {
         assert_eq!(
             compute_restart_required(&["NINEROUTER_API_KEY".to_string(), "GROQ_API_KEY".to_string()]),
             vec!["server", "game_watcher", "discord_bot"]
+        );
+    }
+
+    #[test]
+    fn rejects_non_allowlisted_injection_keys() {
+        let dir = TempDirGuard::new("allowlist");
+        for dangerous in ["PYTHONPATH", "PYTHONSTARTUP", "LD_PRELOAD", "NODE_OPTIONS"] {
+            let mut updates = HashMap::new();
+            updates.insert(dangerous.to_string(), "/tmp/evil".to_string());
+            assert!(
+                save_env_updates(&dir.path, &updates).is_err(),
+                "expected '{}' to be rejected by allowlist",
+                dangerous
+            );
+        }
+
+        let mut valid = HashMap::new();
+        valid.insert("PORT".to_string(), "8000".to_string());
+        valid.insert("VLM_MODEL".to_string(), "vision-model".to_string());
+        valid.insert("DISCORD_OWNER_IDS".to_string(), "123456".to_string());
+        assert!(save_env_updates(&dir.path, &valid).is_ok());
+    }
+
+    #[test]
+    fn strips_nul_bytes_and_escapes_trailing_backslash() {
+        let dir = TempDirGuard::new("nul_bs");
+        fs::write(dir.path.join(".env"), "STT_PROMPT=\"old\"\n").unwrap();
+
+        let mut updates = HashMap::new();
+        updates.insert("USER_NAME".to_string(), "Ari\0Hidden".to_string());
+        updates.insert("STT_PROMPT".to_string(), r#"path\with "quote"\"#.to_string());
+        save_env_updates(&dir.path, &updates).unwrap();
+
+        let raw = fs::read_to_string(dir.path.join(".env")).unwrap();
+        assert!(!raw.contains('\0'), "NUL bytes must never be written to .env");
+        assert!(
+            raw.contains("USER_NAME=AriHidden"),
+            "NUL byte should be stripped from USER_NAME: {}",
+            raw
+        );
+        assert!(
+            raw.contains(r#"STT_PROMPT="path\\with \"quote\"\\""#),
+            "Backslashes must be escaped before quotes so trailing backslash does not break quoting: {}",
+            raw
+        );
+        assert_eq!(
+            format_env_value(r"trailing\", QuoteStyle::Double),
+            r#""trailing\\""#
         );
     }
 }

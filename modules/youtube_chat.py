@@ -43,15 +43,17 @@ def extract_youtube_video_id(url_or_id: str) -> str:
     except Exception:
         pass
 
-    # 2. Pola regex untuk path dan berbagai variasi URL
+    # 2. Pola regex untuk path dan berbagai variasi URL (harus tepat 11 karakter ID)
     patterns = [
-        r"(?:v=|\/live\/|\/watch\?v=|\/embed\/|youtu\.be\/)([a-zA-Z0-9_-]{11})",
+        r"(?:v=|\/live\/|\/watch\?v=|\/embed\/|youtu\.be\/)([a-zA-Z0-9_-]{11})(?=$|[?&#/])",
     ]
     for pattern in patterns:
         m = re.search(pattern, val)
         if m:
-            return m.group(1)
-    return val
+            vid = m.group(1)
+            if re.fullmatch(r"[a-zA-Z0-9_-]{11}", vid):
+                return vid
+    return ""
 
 
 def clean_author_name(author: str) -> str:
@@ -145,16 +147,22 @@ def sanitize_viewer_message(raw_msg: str) -> Optional[Dict[str, Any]]:
     if not raw_msg:
         return None
 
-    # Hapus karakter tersembunyi / zero-width space yang sering dipakai untuk mengelabui filter
-    msg = re.sub(r"[\u200b-\u200f\ufeff\u202a-\u202e]", "", raw_msg)
+    # Hapus seluruh karakter format tak terlihat (Unicode category Cf: zero-width, bidi controls, soft hyphen, dll.)
+    msg = "".join(ch for ch in raw_msg if unicodedata.category(ch) != "Cf")
     msg = html.unescape(msg).strip()
 
     # 1. Tolak jika berawalan command bot
     if msg.startswith(_BOT_PREFIXES):
         return None
 
+    # Normalisasi NFKD & buang combining marks (Mn) serta format chars (Cf) untuk deteksi anti-bypass
+    norm_msg = "".join(
+        ch for ch in unicodedata.normalize("NFKD", msg)
+        if unicodedata.category(ch) not in ("Mn", "Cf")
+    )
+
     # 2. Tolak pesan berisi URL / link eksternal
-    if _URL_PATTERN.search(msg):
+    if _URL_PATTERN.search(msg) or _URL_PATTERN.search(norm_msg):
         return None
 
     # 3. Batasan panjang wajar (3 - 160 karakter)
@@ -165,10 +173,7 @@ def sanitize_viewer_message(raw_msg: str) -> Optional[Dict[str, Any]]:
     if re.search(r"(.)\1{5,}", msg):
         return None
 
-    # 5. Normalisasi bentuk Unicode (NFKD) sebelum cek injeksi agar kebal trik karakter khusus
-    norm_msg = unicodedata.normalize("NFKD", msg)
-
-    # 6. Cek apakah ada indikasi Prompt Injection / Perintah Sistem Terlarang
+    # 5. Cek apakah ada indikasi Prompt Injection / Perintah Sistem Terlarang
     is_injection = False
     for pat in _INJECTION_PATTERNS:
         if re.search(pat, msg) or re.search(pat, norm_msg):

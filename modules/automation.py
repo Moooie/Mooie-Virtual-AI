@@ -34,20 +34,45 @@ def _safe_open_file(filepath: str):
     # Jika di server headless / cloud (seperti Render.com), lewati tanpa error
 
 
+def _resolve_document_output_path(filename: str) -> str:
+    """Simpan berkas dokumen relatif di bawah storage/documents/ (bukan root proyek)."""
+    if os.path.isabs(filename):
+        return os.path.abspath(filename)
+    base_docs = STORAGE_SUBDIRS.get("documents", os.path.join("storage", "documents"))
+    os.makedirs(base_docs, exist_ok=True)
+    safe_name = re.sub(r"[^a-zA-Z0-9_\.\-]", "_", os.path.basename(filename)) or "dokumen_mooie.txt"
+    return os.path.abspath(os.path.join(base_docs, safe_name))
+
+
+def _resolve_code_output_path(filename: str) -> str:
+    """Simpan berkas kode relatif di bawah storage/code/ (bukan root proyek)."""
+    if os.path.isabs(filename):
+        return os.path.abspath(filename)
+    base_code = STORAGE_SUBDIRS.get("code", os.path.join("storage", "code"))
+    os.makedirs(base_code, exist_ok=True)
+    safe_name = re.sub(r"[^a-zA-Z0-9_\.\-]", "_", os.path.basename(filename)) or "script_waifu.py"
+    return os.path.abspath(os.path.join(base_code, safe_name))
+
+
+def _find_vscode_executable() -> Optional[str]:
+    """Cari binary VS Code secara eksplisit tanpa shell=True."""
+    return shutil.which("code.cmd") or shutil.which("code") or shutil.which("code.exe")
+
+
 def save_and_open_notepad(filename: str, content: str) -> str:
-    """Menyimpan file .txt dan membukanya jika ada antarmuka desktop."""
-    filepath = os.path.abspath(filename)
+    """Menyimpan file .txt ke storage/documents/ dan membukanya jika ada antarmuka desktop."""
+    filepath = _resolve_document_output_path(filename)
     with open(filepath, "w", encoding="utf-8") as f:
         f.write(content)
     try:
-        subprocess.Popen(["notepad.exe", filepath])
-    except Exception as e:
+        subprocess.Popen(["notepad.exe", filepath], shell=False)
+    except Exception:
         _safe_open_file(filepath)
     return filepath
 
 
 def save_and_open_word(filename: str, content: str) -> str:
-    """Menyimpan file .docx dan membukanya jika ada antarmuka desktop."""
+    """Menyimpan file .docx ke storage/documents/ dan membukanya jika ada antarmuka desktop."""
     doc = Document()
     paragraphs = content.split("\n\n")
     for p in paragraphs:
@@ -55,31 +80,38 @@ def save_and_open_word(filename: str, content: str) -> str:
         if p_clean:
             doc.add_paragraph(p_clean)
 
-    filepath = os.path.abspath(filename)
+    filepath = _resolve_document_output_path(filename)
     doc.save(filepath)
     _safe_open_file(filepath)
     return filepath
 
 
 def save_and_open_vscode(filename: str, code_content: str) -> str:
-    """Menyimpan file kodingan dan membukanya langsung di VS Code."""
-    filepath = os.path.abspath(filename)
+    """Menyimpan file kodingan dan membukanya langsung di VS Code tanpa shell=True."""
+    filepath = _resolve_code_output_path(filename)
     with open(filepath, "w", encoding="utf-8") as f:
         f.write(code_content)
     try:
-        subprocess.Popen(["code", filepath], shell=True)
-    except Exception as e:
+        code_exe = _find_vscode_executable()
+        if code_exe:
+            subprocess.Popen([code_exe, filepath], shell=False)
+        else:
+            _safe_open_file(filepath)
+    except Exception:
         _safe_open_file(filepath)
     return filepath
 
 
 def open_folder_in_vscode(folder_path: str) -> bool:
-    """Membuka folder direktori proyek di editor VS Code."""
+    """Membuka folder direktori proyek di editor VS Code tanpa shell=True."""
     abs_dir = os.path.abspath(folder_path)
     if not os.path.isdir(abs_dir):
         return False
     try:
-        subprocess.Popen(["code", abs_dir], shell=True)
+        code_exe = _find_vscode_executable()
+        if not code_exe:
+            return False
+        subprocess.Popen([code_exe, abs_dir], shell=False)
         return True
     except Exception:
         return False
@@ -177,7 +209,8 @@ def execute_system_command(command_type: str, query: str = "") -> str:
         return "Aku sudah bukakan Kalkulator untukmu~!"
 
     elif "cmd" in cmd or "terminal" in cmd:
-        subprocess.Popen(["start", "cmd"], shell=True)
+        creationflags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+        subprocess.Popen(["cmd.exe"], shell=False, creationflags=creationflags)
         return "Command Prompt sudah aku buka ya!"
 
     elif "youtube" in cmd:
@@ -664,17 +697,27 @@ def extract_music_intent(text: str) -> Optional[dict]:
 
 
 def play_music_track(intent: dict) -> str:
-    """Membuka tautan pemutaran lagu / playlist di browser default secara instan."""
-    url = intent.get("url")
+    """Membuka tautan pemutaran lagu / playlist di browser default setelah validasi skema & domain."""
+    from skills.browser.privacy import is_domain_forbidden
+
+    url = str(intent.get("url") or "").strip()
     name = intent.get("name", "lagu")
     service = intent.get("service", "YouTube Music")
-    if url:
-        webbrowser.open(url)
-        if intent.get("type") == "playlist":
-            return f"Siap! Memutar playlist koleksi {name} di {service} untuk kamu~ 🎵"
-        else:
-            return f"Siap! Aku bukakan {name} di {service} ya~ 🎵"
-    return "Gagal memutar musik: tautan URL tidak valid."
+    if not url:
+        return "Gagal memutar musik: tautan URL tidak valid."
+
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return "Gagal memutar musik: hanya tautan http:// atau https:// yang diizinkan."
+
+    forbidden, reason = is_domain_forbidden(url)
+    if forbidden:
+        return f"Gagal memutar musik: tautan diblokir ({reason})."
+
+    webbrowser.open(url)
+    if intent.get("type") == "playlist":
+        return f"Siap! Memutar playlist koleksi {name} di {service} untuk kamu~ 🎵"
+    return f"Siap! Aku bukakan {name} di {service} ya~ 🎵"
 
 
 def lock_windows_workstation() -> str:
@@ -869,8 +912,8 @@ def generate_summary_download_file(
     clean_base = re.sub(r"[^a-zA-Z0-9_\-]", "_", base_name).strip("_") or "Dokumen"
     user_filename = f"Ringkasan_{clean_base}.docx"
 
-    # Beri nama unik di storage
-    unique_name = f"{int(time.time())}_{secrets.token_hex(2)}_Ringkasan_{clean_base}.docx"
+    # Beri nama unik di storage dengan token acak 64-bit
+    unique_name = f"{int(time.time())}_{secrets.token_hex(8)}_Ringkasan_{clean_base}.docx"
     output_path = os.path.join(STORAGE_SUBDIRS["documents"], unique_name)
 
     title = f"Ringkasan: {base_name.replace('_', ' ')}"
@@ -891,7 +934,12 @@ def generate_summary_download_file(
 # -------------------------------------------------------------
 def get_journal_folder(year_month: Optional[str] = None) -> str:
     """Mengembalikan path folder jurnal terpisah untuk periode tertentu (misal: storage/journals/2026-10/)."""
-    ym = year_month or time.strftime("%Y-%m")
+    ym = (year_month if year_month is not None else time.strftime("%Y-%m")).strip()
+    if not re.fullmatch(r"\d{4}-\d{2}", ym):
+        raise ValueError(f"Format year_month tidak valid (harus YYYY-MM): {ym!r}")
+    month_num = int(ym.split("-")[1])
+    if not (1 <= month_num <= 12):
+        raise ValueError(f"Bulan pada year_month tidak valid (01-12): {ym!r}")
     base_journal_dir = STORAGE_SUBDIRS.get("journals", os.path.join("storage", "journals"))
     period_dir = os.path.join(base_journal_dir, ym)
     os.makedirs(period_dir, exist_ok=True)

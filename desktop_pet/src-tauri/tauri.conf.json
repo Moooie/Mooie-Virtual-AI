@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://mooieasset.localhost; media-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost http://mooieasset.localhost mooieasset: http://127.0.0.1:8001 ws://localhost:8000 ws://127.0.0.1:8000 ws://localhost:8765 ws://127.0.0.1:8765 blob: data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     }
   },
   "bundle": {

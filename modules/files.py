@@ -1,6 +1,7 @@
 """Pengolahan file upload: simpan, deteksi jenis, ekstraksi konten."""
 import io
 import os
+import zipfile
 
 from docx import Document
 from pypdf import PdfReader
@@ -13,6 +14,32 @@ from modules.db import (
     get_folder_category,
     STORAGE_SUBDIRS,
 )
+
+MAX_OOXML_UNCOMPRESSED_BYTES = 50 * 1024 * 1024  # 50 MB batas total isi tak terkompresi
+MAX_OOXML_COMPRESSION_RATIO = 100.0              # Maksimal rasio kompresi 100x
+
+
+def _validate_ooxml_zip_safe(file_bytes: bytes) -> None:
+    """Inspeksi zip OOXML (.docx/.xlsx/.pptx) terhadap serangan zip-bomb sebelum diparsing."""
+    compressed_total = max(1, len(file_bytes))
+    try:
+        with zipfile.ZipFile(io.BytesIO(file_bytes), "r") as zf:
+            total_uncompressed = 0
+            for info in zf.infolist():
+                if info.file_size < 0:
+                    raise ValueError("Ukuran entri arsip ZIP tidak valid.")
+                total_uncompressed += info.file_size
+                if total_uncompressed > MAX_OOXML_UNCOMPRESSED_BYTES:
+                    raise ValueError(
+                        f"Arsip ditolak (zip-bomb guard): ukuran tak terkompresi melebihi {MAX_OOXML_UNCOMPRESSED_BYTES // (1024 * 1024)} MB."
+                    )
+            ratio = total_uncompressed / compressed_total
+            if ratio > MAX_OOXML_COMPRESSION_RATIO:
+                raise ValueError(
+                    f"Arsip ditolak (zip-bomb guard): rasio kompresi terlalu ekstrem ({ratio:.1f}x > {MAX_OOXML_COMPRESSION_RATIO:.0f}x)."
+                )
+    except zipfile.BadZipFile:
+        raise ValueError("Berkas OOXML rusak atau bukan arsip ZIP yang valid.")
 
 
 def save_uploaded_file(
@@ -106,6 +133,7 @@ def extract_file_content(filepath: str, filename: str, file_bytes: bytes, catego
 
         elif category == "word":
             if filename.lower().endswith(".docx"):
+                _validate_ooxml_zip_safe(file_bytes)
                 doc = Document(io.BytesIO(file_bytes))
                 paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
 
@@ -144,6 +172,7 @@ def extract_file_content(filepath: str, filename: str, file_bytes: bytes, catego
                     res += f"\n... (Total {len(lines)} baris data)"
                 return res
             else:
+                _validate_ooxml_zip_safe(file_bytes)
                 wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
                 sheets_data = []
                 for sheet_name in wb.sheetnames[:5]:
@@ -160,6 +189,7 @@ def extract_file_content(filepath: str, filename: str, file_bytes: bytes, catego
                 return "\n\n".join(sheets_data)
 
         elif category == "powerpoint":
+            _validate_ooxml_zip_safe(file_bytes)
             prs = Presentation(io.BytesIO(file_bytes))
             slide_texts = []
             for s_idx, slide in enumerate(prs.slides):

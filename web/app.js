@@ -161,8 +161,20 @@ const bgPickerBtn = document.getElementById('bgPickerBtn');
 const closeBgModalBtn = document.getElementById('closeBgModalBtn');
 const customBgInput = document.getElementById('customBgInput');
 
+const DEFAULT_WALLPAPER_URL = '/backgrounds/countryside.jpg';
+const WALLPAPER_PRESET_RE = /^\/backgrounds\/[A-Za-z0-9_-]+\.jpg$/;
+const WALLPAPER_DATA_URL_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+const ALLOWED_WALLPAPER_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const MAX_WALLPAPER_BYTES = 10 * 1024 * 1024; // 10 MB
+
+function isValidWallpaperUrl(url) {
+  if (typeof url !== 'string') return false;
+  return WALLPAPER_PRESET_RE.test(url) || WALLPAPER_DATA_URL_RE.test(url);
+}
+
 function setWallpaper(url) {
-  if (!bgContainer) return;
+  if (!bgContainer) return false;
+  if (!isValidWallpaperUrl(url)) return false;
   bgContainer.style.backgroundImage = `url('${url}')`;
   try {
     localStorage.setItem('mooie_wallpaper', url);
@@ -174,10 +186,12 @@ function setWallpaper(url) {
       card.classList.remove('active');
     }
   });
+  return true;
 }
 
 // Inisialisasi Wallpaper dari localStorage atau default pedesaan santai
-const savedBg = localStorage.getItem('mooie_wallpaper') || '/backgrounds/countryside.jpg';
+const savedBgRaw = localStorage.getItem('mooie_wallpaper');
+const savedBg = isValidWallpaperUrl(savedBgRaw) ? savedBgRaw : DEFAULT_WALLPAPER_URL;
 setWallpaper(savedBg);
 
 if (bgPickerBtn && bgPickerModal) {
@@ -209,14 +223,25 @@ document.querySelectorAll('.bg-card').forEach(card => {
 if (customBgInput) {
   customBgInput.addEventListener('change', (e) => {
     const file = e.target.files && e.target.files[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (evt) => {
-        setWallpaper(evt.target.result);
-        if (bgPickerModal) bgPickerModal.style.display = 'none';
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (!ALLOWED_WALLPAPER_MIME_TYPES.has(file.type)) {
+      alert('Format wallpaper tidak didukung. Gunakan PNG, JPEG, WebP, atau GIF.');
+      e.target.value = '';
+      return;
     }
+    if (file.size > MAX_WALLPAPER_BYTES) {
+      alert('Ukuran wallpaper terlalu besar (maksimal 10 MB).');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      const result = evt.target && evt.target.result;
+      if (typeof result === 'string' && setWallpaper(result)) {
+        if (bgPickerModal) bgPickerModal.style.display = 'none';
+      }
+    };
+    reader.readAsDataURL(file);
   });
 }
 
@@ -745,8 +770,21 @@ function hideThoughtBubble() {
 function showThoughtBubble(text, duration = 4500) {
   const thought = document.getElementById('thought-bubble');
   if (!thought) return;
-  const clean = text.replace(/^💭\s*/, '');
-  thought.innerHTML = `<span class="thought-badge"><i class="bi bi-chat-heart-fill"></i></span>${clean}`;
+  const clean = String(text ?? '').replace(/^💭\s*/, '');
+  let thoughtText = document.getElementById('thoughtText');
+  if (!thoughtText || !thought.contains(thoughtText)) {
+    thought.textContent = '';
+    const badge = document.createElement('span');
+    badge.className = 'thought-badge';
+    const icon = document.createElement('i');
+    icon.className = 'bi bi-chat-heart-fill';
+    badge.appendChild(icon);
+    thoughtText = document.createElement('span');
+    thoughtText.id = 'thoughtText';
+    thought.appendChild(badge);
+    thought.appendChild(thoughtText);
+  }
+  thoughtText.textContent = clean;
   thought.style.display = 'block';
   thought.style.opacity = '1';
 
@@ -755,6 +793,19 @@ function showThoughtBubble(text, duration = 4500) {
     thought.style.opacity = '0';
     setTimeout(() => { thought.style.display = 'none'; }, 350);
   }, duration);
+}
+
+function sanitizeDownloadUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+  try {
+    const parsed = new URL(rawUrl.trim(), window.location.origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.origin === window.location.origin
+      ? (parsed.pathname + parsed.search + parsed.hash)
+      : parsed.href;
+  } catch (e) {
+    return null;
+  }
 }
 
 function detectEmotion(text, expression) {
@@ -863,7 +914,8 @@ function renderSubtitle(idText, enText, downloadFile, expression, options = {}) 
     </div>`;
   }
 
-  if (downloadFile && downloadFile.url) {
+  const safeDownloadUrl = downloadFile && downloadFile.url ? sanitizeDownloadUrl(downloadFile.url) : null;
+  if (downloadFile && safeDownloadUrl) {
     html += `<div class="download-container">
       <div class="download-card">
         <div class="download-info">
@@ -873,7 +925,7 @@ function renderSubtitle(idText, enText, downloadFile, expression, options = {}) 
             <span class="download-desc">Dokumen Word (.docx)</span>
           </div>
         </div>
-        <a class="download-action-btn" href="${escapeHtml(downloadFile.url)}" download="${escapeHtml(downloadFile.filename || 'Ringkasan.docx')}">
+        <a class="download-action-btn" href="${escapeHtml(safeDownloadUrl)}" download="${escapeHtml(downloadFile.filename || 'Ringkasan.docx')}" rel="noopener noreferrer">
           <i class="bi bi-download"></i> Unduh
         </a>
       </div>
@@ -2180,9 +2232,12 @@ async function loadLocalControlPanel() {
                 body: JSON.stringify({ action: 'start', project_name: projName }),
               });
               const d = await r.json();
-              if (d.status === 'ok' && d.origin) {
+              const safePreviewRe = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/.*)?$/;
+              if (d.status === 'ok' && typeof d.origin === 'string' && safePreviewRe.test(d.origin)) {
                 showDrawerToast(`Preview ${projName} berjalan di ${d.origin}`);
-                window.open(d.origin, '_blank', 'noopener');
+                window.open(d.origin, '_blank', 'noopener,noreferrer');
+              } else if (d.status === 'ok' && d.origin) {
+                showDrawerToast('Preview ditolak: origin bukan localhost/127.0.0.1.');
               } else {
                 showDrawerToast(`Preview gagal: ${d.error || d.message || 'tidak didukung'}`);
               }

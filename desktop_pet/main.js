@@ -14,9 +14,10 @@
  * di laptop Windows yang sering menyebabkan GPU crash (exit_code=34).
  */
 
-const { app, BrowserWindow, ipcMain, screen, globalShortcut, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, globalShortcut, Tray, Menu, nativeImage, session } = require('electron');
 const path = require('path');
 const http = require('http');
+const { pathToFileURL } = require('url');
 
 function notifyGameWatcher(endpoint) {
   try {
@@ -183,12 +184,29 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
+      webSecurity: true,
       backgroundThrottling: false,
     }
   });
 
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
+
+  // Tolak semua popup / window.open dan navigasi keluar dari index.html lokal
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  const allowedIndexUrl = pathToFileURL(path.join(__dirname, 'index.html')).href;
+  mainWindow.webContents.on('will-navigate', (event, navigationUrl) => {
+    try {
+      const target = new URL(navigationUrl);
+      const allowed = new URL(allowedIndexUrl);
+      if (target.protocol !== 'file:' || target.pathname.toLowerCase() !== allowed.pathname.toLowerCase()) {
+        event.preventDefault();
+      }
+    } catch (e) {
+      event.preventDefault();
+    }
+  });
 
   // Auto-recovery jika renderer crash akibat lonjakan VRAM saat game berat/teleport
   mainWindow.webContents.on('render-process-gone', (event, details) => {
@@ -327,6 +345,14 @@ ipcMain.handle('window:get-click-through', () => {
 });
 
 app.whenReady().then(() => {
+  // Pembatasan izin renderer: hanya izinkan media jika diperlukan; tolak geolocation/notifications/openExternal/dll.
+  if (session && session.defaultSession) {
+    const allowedPermissions = new Set(['media']);
+    session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+      callback(allowedPermissions.has(permission));
+    });
+  }
+
   createWindow();
   createTray();
 

@@ -21,7 +21,7 @@ Seluruh ekosistem layanan dikelola secara terpusat oleh **Mooie Control Center (
 ## Daftar Isi
 
 - [1. Ringkasan Proyek dan Komponen Aplikasi](#1-ringkasan-proyek-dan-komponen-aplikasi)
-  - [Pratinjau Antarmuka](#pratinjau-antarmuka)
+  - [Pratinjau Antarmuka dan Fitur Utama](#pratinjau-antarmuka-dan-fitur-utama)
 - [2. Alur Kerja dan Arsitektur Mooie](#2-alur-kerja-dan-arsitektur-mooie)
   - [Diagram A: Alur Peluncuran dan Orkestrasi](#diagram-a-alur-peluncuran-dan-orkestrasi)
   - [Diagram B: Alur Pemrosesan Interaksi End-to-End](#diagram-b-alur-pemrosesan-interaksi-end-to-end)
@@ -73,12 +73,40 @@ Arsitektur Mooie Virtual AI terdiri atas satu aplikasi **Control Center** sebaga
 - **Memori Hibrida Offline (`modules/db.py`, `memory.py`, `hybrid_search.py`)**: Penyimpanan SQLite lokal dengan indeks teks penuh FTS5 dan pencarian hibrida TF-IDF offline, dilengkapi ekstraktor fakta asinkron, *Pre-Retention Distiller* ke `long_term_facts`, serta retensi data mentah otomatis 7 hari (`AUTO_DELETE_DAYS`).
 - **Sistem Skill Modular (`skills/`)**: Registri plugin Python yang mencakup backup mingguan terotomatisasi (enkripsi `.env` berbasis Windows DPAPI), otomasi peramban Playwright dengan *privacy guard* dan *killswitch* (`Ctrl+Alt+X`), Coding Agent berbasis sandbox proyek, serta modul Piano Virtual.
 
-### Pratinjau Antarmuka
+### Pratinjau Antarmuka dan Fitur Utama
+
+#### A. Control Center dan Web Companion
 
 | Mooie Control Center (`Mooie AI.exe`) | Web Companion 3D & PWA (`index.html`) |
 | :---: | :---: |
 | <img src="docs/images/control-center-preview.png" alt="Mooie Control Center Studio Deck" width="100%" /> | <img src="docs/images/web-companion-preview.png" alt="Mooie Web Companion 3D VRM" width="100%" /> |
-| *Orkestrasi 4 layanan terpadu, Quick Controls Bar, konsol log waktu nyata, dan brankas `.env` dalam tema Warm Studio Paper.* | *Perenderan avatar 3D VRM 1.0 langsung di peramban dengan obrolan waktu nyata, latar dinamis, dan Companion Drawer.* |
+| **Pusat Kendali Terpadu**: Menjalankan dan memantau 4 layanan secara terurut (*Server*, *Desktop Pet*, *Game Watcher*, *Discord Bot*) dengan metrik PID/RAM/uptime, Quick Controls Bar (YouTube Live, ganti kostum, mode tidur, mute mikrofon, *killswitch*), konsol log waktu nyata, dan editor `.env` atomik. | **Antarmuka Peramban & PWA**: Merender avatar 3D VRM 1.0 dengan pencahayaan 3-titik adaptif, obrolan teks dan suara dua arah berlatensi rendah, pengganti latar belakang suasana, serta *Companion Drawer* (riwayat obrolan, kedekatan, topik favorit, dan jurnal harian). |
+
+#### B. Desktop Pet 3D VRM Native (Tauri v2 DirectComposition)
+
+<table>
+  <tr>
+    <td width="300" align="center" valign="top">
+      <img src="docs/images/desktop-pet-toolbar.png" alt="Hover Mini-Toolbar Desktop Pet Mooie" width="260" />
+    </td>
+    <td valign="top">
+      <strong>Hover Mini-Toolbar dan Kendali Interaktif Langsung</strong>
+      <p>Saat kursor diarahkan ke area avatar Desktop Pet, bilah kontrol melayang muncul otomatis untuk mengakses fitur berikut secara instan:</p>
+      <ul>
+        <li><strong>Kontrol Skala &amp; Zoom (<code>-</code> / <code>+</code> / <code>S</code> / <code>M</code> / <code>L</code>)</strong>: Mengatur ukuran jendela secara cepat antara <em>Small Full-Body</em> (220&times;380), <em>Medium</em> (300&times;500), <em>Large Portrait</em> (400&times;660), serta zoom bertahap via <em>scroll wheel</em> atau sudut tarik (<em>resize grip</em>).</li>
+        <li><strong>Pergantian Kostum VRM</strong>: Beralih langsung antara avatar utama (<code>Mooie_Avatar.vrm</code>) dan kostum santai (<code>Mooie_Hangout_Avatar.vrm</code>) tanpa memulai ulang aplikasi.</li>
+        <li><strong>Mode Tembus Pandang (<em>Click-Through</em> / <code>Ctrl+Alt+T</code>)</strong>: Mengalihkan status klik tetikus agar tembus ke desktop atau gim di belakang avatar.</li>
+        <li><strong>Desktop Roaming (<code>Ctrl+Alt+W</code>)</strong>: Mengaktifkan pergerakan jalan santai lintas monitor dengan orientasi tubuh otomatis atau menahan avatar tetap diam.</li>
+        <li><strong>Kendali Mikrofon Cepat (<code>Ctrl+Alt+V</code>) &amp; Penutup Jendela</strong>: Melakukan <em>mute/unmute</em> mikrofon secara langsung melalui bridge <code>:8001</code> beserta tombol keluar aman ke System Tray.</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+| Gestur Prosedural &amp; Indikator Status Live | Skala Adaptif &amp; Overlay Transparan Penuh |
+| :---: | :---: |
+| <img src="docs/images/desktop-pet-gesture.jpg" alt="Mooie Desktop Pet dengan Gestur Melambai di Desktop Windows 11" width="100%" /> | <img src="docs/images/desktop-pet-overlay.jpg" alt="Mooie Desktop Pet Skala Besar Transparan di Windows 11" width="100%" /> |
+| **19 Preset Emosi, Lip-Sync &amp; Indikator Privasi**: Mendukung animasi prosedural (melambai, berpikir, senang, terkejut), pelacakan pandangan ke kursor, fisika rambut dan pakaian (<em>SpringBone</em>), serta dua titik indikator status di sudut kiri bawah (koneksi WebSocket <code>:8000</code> dan status aktif/bisu mikrofon <code>:8001</code>). | **Tanpa Latar Kotak &amp; Adaptive FPS (`60/30/12 FPS`)**: Memanfaatkan WebView2 DirectComposition untuk transparansi penuh di atas Windows, posisi seret-lepas bebas, pencahayaan anime adaptif waktu nyata, serta penghematan daya otomatis dari **60 FPS** (aktif), **30 FPS** (*idle*), hingga **12 FPS** di atas kasur 3D saat mode tidur. |
 
 ---
 
@@ -557,7 +585,7 @@ Virtual-AI/
 │   ├── local_api.py                # Micro-server HTTP lokal pada 127.0.0.1:8001
 │   └── README.md                   # Dokumentasi teknis Game Watcher dan Local API
 ├── web/                            # Aset frontend Web Companion dan PWA (styles.css, app.js, motion)
-├── docs/images/                    # Aset visual dokumentasi (banner studio dan tangkapan layar UI)
+├── docs/images/                    # Aset visual dokumentasi (banner, Control Center, Web, & Desktop Pet)
 ├── modules/                        # Inti backend Python (config, db, memory, hybrid_search, llm,
 │                                   # tts, stt, cleaner, expressions, files, automation,
 │                                   # permissions, piano_intent, youtube_chat, game_controller/)

@@ -97,6 +97,7 @@ desktop_pet/src-tauri/gen/schemas/
 # 13. Model Avatar 3D Pribadi & Eksperimen Lokal (tidak diunggah ke GitHub)
 *.vrm
 desktop_pet_unity/
+Aset Mooie/
 test.html
 data/*.db
 data/*.sqlite*

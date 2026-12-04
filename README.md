@@ -8,6 +8,7 @@
   <img src="https://img.shields.io/badge/3D%20Avatar-Three.js%20%2B%20VRM%201.0-5F5B53?style=flat-square" alt="Three.js VRM 1.0" />
   <img src="https://img.shields.io/badge/Backend-Python%203.10%2B-161614?style=flat-square" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/Memory-SQLite%20FTS5%20Offline-2E7D4F?style=flat-square" alt="SQLite FTS5" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-5F5B53?style=flat-square" alt="MIT License" /></a>
 </p>
 
 # Mooie Virtual AI
@@ -52,6 +53,7 @@ Seluruh ekosistem layanan dikelola secara terpusat oleh **Mooie Control Center (
 - [9. Pemecahan Masalah Umum](#9-pemecahan-masalah-umum)
 - [10. Keamanan dan Akses Jarak Jauh](#10-keamanan-dan-akses-jarak-jauh)
 - [Dokumentasi Komponen Tambahan](#dokumentasi-komponen-tambahan)
+- [Lisensi](#lisensi)
 
 ---
 
@@ -602,6 +604,7 @@ Virtual-AI/
 ├── run_tests.bat                   # Eksekutor seluruh suite pengujian Python + JavaScript
 ├── requirements.txt                # Daftar dependensi Python inti proyek
 ├── .env.example                    # Template variabel lingkungan (tanpa kredensial asli)
+├── LICENSE                         # Lisensi perangkat lunak (MIT License)
 └── .gitignore                      # Pengecualian .env, basis data, cache, binary, dan file .vrm
 ```
 
@@ -752,3 +755,9 @@ Dua lapisan pengamanan diterapkan secara otomatis untuk melindungi instansi loka
 - [Dokumentasi Mooie Control Center](control_center/README.md)
 - [Dokumentasi Desktop Pet 3D VRM](desktop_pet/README.md)
 - [Dokumentasi Game Watcher dan Local API](game_watcher/README.md)
+
+---
+
+## Lisensi
+
+Proyek ini didistribusikan di bawah ketentuan **[MIT License](LICENSE)**. Model avatar `.vrm` pihak ketiga maupun kunci API layanan eksternal tunduk pada ketentuan lisensi masing-masing penyedia.
